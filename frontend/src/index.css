@@ -1,0 +1,178 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  background: #0b1220;
+  color: #e5edf7;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #0b1220;
+}
+
+.app-shell {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.brand p {
+  margin: 2px 0 0;
+  color: #93a4bd;
+  font-size: 0.9rem;
+}
+
+.badge {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.badge.live {
+  background: #0f3d2e;
+  color: #34d399;
+  border: 1px solid #10b981;
+}
+
+.badge.off {
+  background: #3b2416;
+  color: #fbbf24;
+  border: 1px solid #f59e0b;
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  border-radius: 8px;
+  border: 1px solid #2b3a55;
+  background: #131f35;
+  color: #e5edf7;
+  padding: 8px 12px;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+button:hover {
+  border-color: #38bdf8;
+}
+
+button.primary,
+.tabs button.active {
+  background: #0ea5e9;
+  color: #061322;
+  border-color: #38bdf8;
+}
+
+button.danger {
+  background: #7f1d1d;
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+.card {
+  background: #111b2e;
+  border: 1px solid #22304a;
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.score-big {
+  font-size: 2.3rem;
+  font-weight: 800;
+  margin: 6px 0;
+}
+
+.muted {
+  color: #93a4bd;
+  font-size: 0.9rem;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.pill {
+  min-width: 34px;
+  padding: 6px 9px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 700;
+  background: #1c2c47;
+  border: 1px solid #334a70;
+}
+
+.pill.wicket {
+  background: #7f1d1d;
+  border-color: #ef4444;
+}
+
+.pill.boundary {
+  background: #0f3d2e;
+  border-color: #10b981;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+th,
+td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid #22304a;
+}
+
+th {
+  color: #93a4bd;
+}

@@ -1,0 +1,166 @@
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../api.js';
+
+export default function ScorerConsole({ matchState, players, onStateUpdate }) {
+  const match = matchState?.match;
+  const currentInnings = matchState?.currentInnings;
+
+  const [battingTeamId, setBattingTeamId] = useState(match?.team_a_id || '');
+  const [strikerId, setStrikerId] = useState('');
+  const [nonStrikerId, setNonStrikerId] = useState('');
+  const [bowlerId, setBowlerId] = useState('');
+  const [isWicket, setIsWicket] = useState(false);
+  const [wicketType, setWicketType] = useState('Caught');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (match) setBattingTeamId(match.team_a_id);
+  }, [match?.id]);
+
+  const activeBatTeam = currentInnings?.batting_team_id || Number(battingTeamId);
+  const activeBowlTeam =
+    currentInnings?.bowling_team_id ||
+    (match ? (Number(battingTeamId) === match.team_a_id ? match.team_b_id : match.team_a_id) : null);
+
+  const batters = players.filter((p) => p.team_id === activeBatTeam);
+  const bowlers = players.filter((p) => p.team_id === activeBowlTeam);
+
+  useEffect(() => {
+    if (batters.length >= 2) {
+      setStrikerId((prev) => (batters.some((b) => String(b.id) === String(prev)) ? prev : batters[0].id));
+      setNonStrikerId((prev) =>
+        batters.some((b) => String(b.id) === String(prev)) ? prev : batters[1].id
+      );
+    }
+    if (bowlers.length >= 1) {
+      setBowlerId((prev) => (bowlers.some((b) => String(b.id) === String(prev)) ? prev : bowlers[0].id));
+    }
+  }, [activeBatTeam, activeBowlTeam, players.length]);
+
+  if (!match) {
+    return <div className="card">Select a match from Schedule &amp; Teams to start scoring.</div>;
+  }
+
+  async function handleStartInnings(inningsNum) {
+    setError('');
+    try {
+      const batId = Number(battingTeamId);
+      const bowlId = batId === match.team_a_id ? match.team_b_id : match.team_a_id;
+      await apiRequest(`/api/matches/${match.id}/innings`, {
+        method: 'POST',
+        body: JSON.stringify({ battingTeamId: batId, bowlingTeamId: bowlId })
+      });
+      const updated = await apiRequest(`/api/matches/${match.id}`);
+      onStateUpdate(updated);
+    } catch (err) {
+      setError(err.message || `Could not start Innings ${inningsNum}`);
+    }
+  }
+
+  async function sendBall({ runsOffBat = 0, extraType = 'NONE', extraRuns = 0 }) {
+    setError('');
+    try {
+      const updated = await apiRequest(`/api/innings/${currentInnings.id}/balls`, {
+        method: 'POST',
+        body: JSON.stringify({
+          strikerId: Number(strikerId),
+          nonStrikerId: Number(nonStrikerId),
+          bowlerId: Number(bowlerId),
+          runsOffBat,
+          extraType,
+          extraRuns,
+          isWicket,
+          wicketType: isWicket ? wicketType : null,
+          dismissedPlayerId: isWicket ? Number(strikerId) : null
+        })
+      });
+      setIsWicket(false);
+      onStateUpdate(updated);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleUndo() {
+    if (!currentInnings) return;
+    const updated = await apiRequest(`/api/innings/${currentInnings.id}/undo`, { method: 'POST' });
+    onStateUpdate(updated);
+  }
+
+  return (
+    <div className="card">
+      <h3>Scorer Console — {match.title}</h3>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <label className="muted">Batting team:</label>
+        <select value={battingTeamId} onChange={(e) => setBattingTeamId(e.target.value)}>
+          <option value={match.team_a_id}>{match.team_a_name}</option>
+          <option value={match.team_b_id}>{match.team_b_name}</option>
+        </select>
+        <button className="primary" onClick={() => handleStartInnings(currentInnings ? 2 : 1)}>
+          {currentInnings ? 'Start Innings 2' : 'Start Innings 1'}
+        </button>
+      </div>
+
+      {currentInnings && (
+        <>
+          <div className="score-big">
+            {currentInnings.batting_short} {currentInnings.total_runs}/{currentInnings.wickets} (
+            {currentInnings.overs})
+          </div>
+
+          <div className="row" style={{ marginBottom: 12 }}>
+            <select value={strikerId} onChange={(e) => setStrikerId(e.target.value)}>
+              {batters.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Striker: {p.full_name}
+                </option>
+              ))}
+            </select>
+            <select value={nonStrikerId} onChange={(e) => setNonStrikerId(e.target.value)}>
+              {batters.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Non-striker: {p.full_name}
+                </option>
+              ))}
+            </select>
+            <select value={bowlerId} onChange={(e) => setBowlerId(e.target.value)}>
+              {bowlers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Bowler: {p.full_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="row" style={{ marginBottom: 10 }}>
+            {[0, 1, 2, 3, 4, 6].map((r) => (
+              <button key={r} className="primary" onClick={() => sendBall({ runsOffBat: r })}>
+                {r}
+              </button>
+            ))}
+            <button onClick={() => sendBall({ extraType: 'WIDE', extraRuns: 1 })}>WIDE</button>
+            <button onClick={() => sendBall({ extraType: 'NO_BALL', extraRuns: 1 })}>NO BALL</button>
+            <button onClick={() => sendBall({ extraType: 'BYE', extraRuns: 1 })}>BYE</button>
+          </div>
+
+          <div className="row">
+            <button className={isWicket ? 'danger' : ''} onClick={() => setIsWicket((v) => !v)}>
+              {isWicket ? 'WICKET: ON' : 'WICKET?'}
+            </button>
+            {isWicket && (
+              <select value={wicketType} onChange={(e) => setWicketType(e.target.value)}>
+                <option>Caught</option>
+                <option>Bowled</option>
+                <option>LBW</option>
+                <option>Run Out</option>
+                <option>Stumped</option>
+              </select>
+            )}
+            <button onClick={handleUndo}>Undo Last Ball</button>
+          </div>
+        </>
+      )}
+      {error && <p style={{ color: '#f87171' }}>{error}</p>}
+    </div>
+  );
+}
