@@ -1,335 +1,166 @@
-import { useMemo, useState } from 'react';
-import { apiRequest, terminateMatch } from '../api';
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../api.js';
 
-function resolveNextBatters({
-  strikerId,
-  nonStrikerId,
-  runsCompleted = 0,
-  isBoundary = false,
-  isLegalDelivery = true,
-  legalBallsInOverBefore = 0,
-  dismissal = null,
-}) {
-  let striker = strikerId;
-  let nonStriker = nonStrikerId;
+export default function ScorerConsole({ matchState, players, onStateUpdate }) {
+  const match = matchState?.match;
+  const currentInnings = matchState?.currentInnings;
 
-  const swapEnds = () => {
-    [striker, nonStriker] = [nonStriker, striker];
-  };
+  const [battingTeamId, setBattingTeamId] = useState(match?.team_a_id || '');
+  const [strikerId, setStrikerId] = useState('');
+  const [nonStrikerId, setNonStrikerId] = useState('');
+  const [bowlerId, setBowlerId] = useState('');
+  const [isWicket, setIsWicket] = useState(false);
+  const [wicketType, setWicketType] = useState('Caught');
+  const [error, setError] = useState('');
 
-  if (!isBoundary && runsCompleted % 2 === 1) {
-    swapEnds();
-  }
+  useEffect(() => {
+    if (match) setBattingTeamId(match.team_a_id);
+  }, [match?.id]);
 
-  if (dismissal && dismissal.incomingBatterId) {
-    if (dismissal.type === 'caught') {
-      const surviving =
-        String(strikerId) === String(dismissal.outBatterId) ? nonStrikerId : strikerId;
-      striker = dismissal.incomingBatterId;
-      nonStriker = surviving;
-    } else if (String(dismissal.outBatterId) === String(striker)) {
-      striker = dismissal.incomingBatterId;
-    } else if (String(dismissal.outBatterId) === String(nonStriker)) {
-      nonStriker = dismissal.incomingBatterId;
+  const activeBatTeam = currentInnings?.batting_team_id || Number(battingTeamId);
+  const activeBowlTeam =
+    currentInnings?.bowling_team_id ||
+    (match ? (Number(battingTeamId) === match.team_a_id ? match.team_b_id : match.team_a_id) : null);
+
+  const batters = players.filter((p) => p.team_id === activeBatTeam);
+  const bowlers = players.filter((p) => p.team_id === activeBowlTeam);
+
+  useEffect(() => {
+    if (batters.length >= 2) {
+      setStrikerId((prev) => (batters.some((b) => String(b.id) === String(prev)) ? prev : batters[0].id));
+      setNonStrikerId((prev) =>
+        batters.some((b) => String(b.id) === String(prev)) ? prev : batters[1].id
+      );
     }
-  }
-
-  const overCompleted = isLegalDelivery && legalBallsInOverBefore + 1 === 6;
-  if (overCompleted) {
-    swapEnds();
-  }
-
-  return { strikerId: striker, nonStrikerId: nonStriker, overCompleted };
-}
-
-export default function ScorerConsole({ matchState, players = [], onStateUpdate }) {
-  const match = matchState?.match || matchState || null;
-  const matchId = match?.id ?? matchState?.matchId ?? null;
-
-  const [strikerId, setStrikerId] = useState(
-    matchState?.strikerId ?? matchState?.striker_id ?? ''
-  );
-  const [nonStrikerId, setNonStrikerId] = useState(
-    matchState?.nonStrikerId ?? matchState?.non_striker_id ?? ''
-  );
-  const [bowlerId, setBowlerId] = useState(
-    matchState?.bowlerId ?? matchState?.bowler_id ?? ''
-  );
-  const [legalBallsInOver, setLegalBallsInOver] = useState(
-    Number(matchState?.legalBallsInOver ?? matchState?.balls_in_over ?? 0) % 6
-  );
-  const [dismissalType, setDismissalType] = useState('caught');
-  const [incomingBatterId, setIncomingBatterId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
-
-  const playerMap = useMemo(() => {
-    const map = new Map();
-    for (const p of players) {
-      map.set(String(p.id), p.name || p.full_name || `Player ${p.id}`);
+    if (bowlers.length >= 1) {
+      setBowlerId((prev) => (bowlers.some((b) => String(b.id) === String(prev)) ? prev : bowlers[0].id));
     }
-    return map;
-  }, [players]);
+  }, [activeBatTeam, activeBowlTeam, players.length]);
 
-  const activeStriker = strikerId || matchState?.strikerId || matchState?.striker_id || '';
-  const activeNonStriker =
-    nonStrikerId || matchState?.nonStrikerId || matchState?.non_striker_id || '';
-  const activeBowler = bowlerId || matchState?.bowlerId || matchState?.bowler_id || '';
-
-  function handleManualSwap() {
-    setStrikerId(activeNonStriker);
-    setNonStrikerId(activeStriker);
+  if (!match) {
+    return <div className="card">Select a match from Schedule &amp; Teams to start scoring.</div>;
   }
 
-  async function recordDelivery({
-    runs = 0,
-    isBoundary = false,
-    extraType = null,
-    isWicket = false,
-  }) {
-    if (!matchId) {
-      setStatusMsg('Select or create a match first.');
-      return;
-    }
-
-    const isLegalDelivery = extraType !== 'wide' && extraType !== 'no_ball';
-    const next = resolveNextBatters({
-      strikerId: activeStriker,
-      nonStrikerId: activeNonStriker,
-      runsCompleted: runs,
-      isBoundary,
-      isLegalDelivery,
-      legalBallsInOverBefore: legalBallsInOver,
-      dismissal: isWicket
-        ? {
-            type: dismissalType,
-            outBatterId: activeStriker,
-            incomingBatterId: incomingBatterId || null,
-          }
-        : null,
-    });
-
-    setBusy(true);
-    setStatusMsg('');
+  async function handleStartInnings(inningsNum) {
+    setError('');
     try {
-      const updated = await apiRequest(`/api/matches/${matchId}/balls`, {
+      const batId = Number(battingTeamId);
+      const bowlId = batId === match.team_a_id ? match.team_b_id : match.team_a_id;
+      await apiRequest(`/api/matches/${match.id}/innings`, {
+        method: 'POST',
+        body: JSON.stringify({ battingTeamId: batId, bowlingTeamId: bowlId })
+      });
+      const updated = await apiRequest(`/api/matches/${match.id}`);
+      onStateUpdate(updated);
+    } catch (err) {
+      setError(err.message || `Could not start Innings ${inningsNum}`);
+    }
+  }
+
+  async function sendBall({ runsOffBat = 0, extraType = 'NONE', extraRuns = 0 }) {
+    setError('');
+    try {
+      const updated = await apiRequest(`/api/innings/${currentInnings.id}/balls`, {
         method: 'POST',
         body: JSON.stringify({
-          strikerId: activeStriker || null,
-          nonStrikerId: activeNonStriker || null,
-          bowlerId: activeBowler || null,
-          runs,
-          isBoundary,
+          strikerId: Number(strikerId),
+          nonStrikerId: Number(nonStrikerId),
+          bowlerId: Number(bowlerId),
+          runsOffBat,
           extraType,
-          isLegalDelivery,
+          extraRuns,
           isWicket,
-          dismissalType: isWicket ? dismissalType : null,
-          incomingBatterId: isWicket ? incomingBatterId || null : null,
-          nextStrikerId: next.strikerId || null,
-          nextNonStrikerId: next.nonStrikerId || null,
-          overCompleted: next.overCompleted,
-        }),
+          wicketType: isWicket ? wicketType : null,
+          dismissedPlayerId: isWicket ? Number(strikerId) : null
+        })
       });
-
-      setStrikerId(next.strikerId);
-      setNonStrikerId(next.nonStrikerId);
-      setLegalBallsInOver(
-        isLegalDelivery ? (next.overCompleted ? 0 : legalBallsInOver + 1) : legalBallsInOver
-      );
-      if (isWicket) setIncomingBatterId('');
-      if (updated) onStateUpdate?.(updated);
-      setStatusMsg(next.overCompleted ? 'Over complete — strike swapped.' : 'Ball recorded.');
+      setIsWicket(false);
+      onStateUpdate(updated);
     } catch (err) {
-      setStatusMsg(err.message || 'Could not record ball.');
-    } finally {
-      setBusy(false);
+      setError(err.message);
     }
   }
 
-  async function handleTerminateMatch() {
-    if (!matchId) return;
-    const confirmed = window.confirm(
-      'Terminate this match and permanently delete its ball-by-ball history?'
-    );
-    if (!confirmed) return;
-
-    setBusy(true);
-    setStatusMsg('');
-    try {
-      await terminateMatch(matchId);
-      setStrikerId('');
-      setNonStrikerId('');
-      setBowlerId('');
-      setLegalBallsInOver(0);
-      onStateUpdate?.(null);
-      setStatusMsg('Match terminated and history deleted.');
-    } catch (err) {
-      setStatusMsg(err.message || 'Could not terminate match.');
-    } finally {
-      setBusy(false);
-    }
+  async function handleUndo() {
+    if (!currentInnings) return;
+    const updated = await apiRequest(`/api/innings/${currentInnings.id}/undo`, { method: 'POST' });
+    onStateUpdate(updated);
   }
 
   return (
-    <section className="space-y-4 rounded-lg border border-slate-700 bg-slate-900/70 p-4 text-slate-100">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-lg font-semibold">Scorer Console</h2>
-          <p className="text-xs text-slate-400">
-            {match?.title || (matchId ? `Match #${matchId}` : 'No active match selected')} • Balls in over: {legalBallsInOver}/6
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleManualSwap}
-            disabled={busy}
-            className="rounded border border-slate-600 px-3 py-1.5 text-xs font-medium hover:bg-slate-800 disabled:opacity-50"
-          >
-            Swap Strike
-          </button>
-          <button
-            type="button"
-            onClick={handleTerminateMatch}
-            disabled={busy || !matchId}
-            className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
-          >
-            Terminate Match
-          </button>
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        <label className="flex flex-col gap-1 text-xs text-slate-300">
-          Striker *
-          <select
-            value={activeStriker}
-            onChange={(e) => setStrikerId(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
-          >
-            <option value="">Select striker</option>
-            {players.map((p) => (
-              <option key={p.id} value={p.id}>
-                {playerMap.get(String(p.id))}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex flex-col gap-1 text-xs text-slate-300">
-          Non-Striker
-          <select
-            value={activeNonStriker}
-            onChange={(e) => setNonStrikerId(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
-          >
-            <option value="">Select non-striker</option>
-            {players.map((p) => (
-              <option key={p.id} value={p.id}>
-                {playerMap.get(String(p.id))}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="flex flex-col gap-1 text-xs text-slate-300">
-          Bowler
-          <select
-            value={activeBowler}
-            onChange={(e) => setBowlerId(e.target.value)}
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-sm"
-          >
-            <option value="">Select bowler</option>
-            {players.map((p) => (
-              <option key={p.id} value={p.id}>
-                {playerMap.get(String(p.id))}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {[0, 1, 2, 3].map((r) => (
-          <button
-            key={r}
-            type="button"
-            disabled={busy}
-            onClick={() => recordDelivery({ runs: r })}
-            className="rounded bg-slate-800 px-3 py-1.5 text-sm font-medium hover:bg-slate-700 disabled:opacity-50"
-          >
-            {r}
-          </button>
-        ))}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => recordDelivery({ runs: 4, isBoundary: true })}
-          className="rounded bg-sky-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-        >
-          4
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => recordDelivery({ runs: 6, isBoundary: true })}
-          className="rounded bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
-        >
-          6
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => recordDelivery({ runs: 0, extraType: 'wide' })}
-          className="rounded bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50"
-        >
-          Wide
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => recordDelivery({ runs: 0, extraType: 'no_ball' })}
-          className="rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-600 disabled:opacity-50"
-        >
-          No Ball
-        </button>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <select
-          value={dismissalType}
-          onChange={(e) => setDismissalType(e.target.value)}
-          className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs"
-        >
-          <option value="caught">Caught</option>
-          <option value="bowled">Bowled</option>
-          <option value="lbw">LBW</option>
-          <option value="stumped">Stumped</option>
-          <option value="run_out">Run Out</option>
+    <div className="card">
+      <h3>Scorer Console — {match.title}</h3>
+      <div className="row" style={{ marginBottom: 12 }}>
+        <label className="muted">Batting team:</label>
+        <select value={battingTeamId} onChange={(e) => setBattingTeamId(e.target.value)}>
+          <option value={match.team_a_id}>{match.team_a_name}</option>
+          <option value={match.team_b_id}>{match.team_b_name}</option>
         </select>
-        <select
-          value={incomingBatterId}
-          onChange={(e) => setIncomingBatterId(e.target.value)}
-          className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs"
-        >
-          <option value="">Incoming batter</option>
-          {players.map((p) => (
-            <option key={p.id} value={p.id}>
-              {playerMap.get(String(p.id))}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => recordDelivery({ runs: 0, isWicket: true })}
-          className="rounded bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-        >
-          Wicket
+        <button className="primary" onClick={() => handleStartInnings(currentInnings ? 2 : 1)}>
+          {currentInnings ? 'Start Innings 2' : 'Start Innings 1'}
         </button>
       </div>
 
-      {statusMsg && <p className="text-xs text-slate-300">{statusMsg}</p>}
-    </section>
+      {currentInnings && (
+        <>
+          <div className="score-big">
+            {currentInnings.batting_short} {currentInnings.total_runs}/{currentInnings.wickets} (
+            {currentInnings.overs})
+          </div>
+
+          <div className="row" style={{ marginBottom: 12 }}>
+            <select value={strikerId} onChange={(e) => setStrikerId(e.target.value)}>
+              {batters.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Striker: {p.full_name}
+                </option>
+              ))}
+            </select>
+            <select value={nonStrikerId} onChange={(e) => setNonStrikerId(e.target.value)}>
+              {batters.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Non-striker: {p.full_name}
+                </option>
+              ))}
+            </select>
+            <select value={bowlerId} onChange={(e) => setBowlerId(e.target.value)}>
+              {bowlers.map((p) => (
+                <option key={p.id} value={p.id}>
+                  Bowler: {p.full_name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="row" style={{ marginBottom: 10 }}>
+            {[0, 1, 2, 3, 4, 6].map((r) => (
+              <button key={r} className="primary" onClick={() => sendBall({ runsOffBat: r })}>
+                {r}
+              </button>
+            ))}
+            <button onClick={() => sendBall({ extraType: 'WIDE', extraRuns: 1 })}>WIDE</button>
+            <button onClick={() => sendBall({ extraType: 'NO_BALL', extraRuns: 1 })}>NO BALL</button>
+            <button onClick={() => sendBall({ extraType: 'BYE', extraRuns: 1 })}>BYE</button>
+          </div>
+
+          <div className="row">
+            <button className={isWicket ? 'danger' : ''} onClick={() => setIsWicket((v) => !v)}>
+              {isWicket ? 'WICKET: ON' : 'WICKET?'}
+            </button>
+            {isWicket && (
+              <select value={wicketType} onChange={(e) => setWicketType(e.target.value)}>
+                <option>Caught</option>
+                <option>Bowled</option>
+                <option>LBW</option>
+                <option>Run Out</option>
+                <option>Stumped</option>
+              </select>
+            )}
+            <button onClick={handleUndo}>Undo Last Ball</button>
+          </div>
+        </>
+      )}
+      {error && <p style={{ color: '#f87171' }}>{error}</p>}
+    </div>
   );
 }
