@@ -32,6 +32,8 @@ export async function getMatchState(matchId) {
 
   const currentInnings = innings[innings.length - 1] || null;
   let recentDeliveries = [];
+  let activeCrease = null;
+
   if (currentInnings) {
     const [rows] = await pool.query(
       `SELECT d.*, s.full_name AS striker_name, ns.full_name AS non_striker_name, b.full_name AS bowler_name
@@ -45,6 +47,49 @@ export async function getMatchState(matchId) {
       [currentInnings.id]
     );
     recentDeliveries = rows;
+
+    const last = rows[0];
+    if (last) {
+      let striker = last.striker_id;
+      let nonStriker = last.non_striker_id;
+
+      const swapEnds = () => {
+        [striker, nonStriker] = [nonStriker, striker];
+      };
+
+      const isLegal = last.extra_type !== 'WIDE' && last.extra_type !== 'NO_BALL';
+      const crossingRuns =
+        last.extra_type === 'WIDE' || last.extra_type === 'NO_BALL'
+          ? Math.max(0, Number(last.extra_runs || 0) - 1) + Number(last.runs_off_bat || 0)
+          : Number(last.runs_off_bat || 0) + Number(last.extra_runs || 0);
+
+      if (crossingRuns % 2 === 1) {
+        swapEnds();
+      }
+
+      if (last.is_wicket) {
+        const outId = Number(last.dismissed_player_id || last.striker_id);
+        if (last.wicket_type === 'Caught') {
+          const surviving = Number(last.striker_id) === outId ? last.non_striker_id : last.striker_id;
+          striker = null;
+          nonStriker = surviving;
+        } else if (Number(striker) === outId) {
+          striker = null;
+        } else if (Number(nonStriker) === outId) {
+          nonStriker = null;
+        }
+      }
+
+      if (isLegal && Number(currentInnings.legal_balls) > 0 && Number(currentInnings.legal_balls) % 6 === 0) {
+        swapEnds();
+      }
+
+      activeCrease = {
+        strikerId: striker,
+        nonStrikerId: nonStriker,
+        bowlerId: last.bowler_id
+      };
+    }
   }
 
   return {
@@ -53,7 +98,8 @@ export async function getMatchState(matchId) {
     currentInnings: currentInnings
       ? { ...currentInnings, overs: formatOvers(currentInnings.legal_balls) }
       : null,
-    recentDeliveries
+    recentDeliveries,
+    activeCrease
   };
 }
 
@@ -218,6 +264,26 @@ export async function undoLastBall(inningsId) {
 
     await conn.commit();
     return inn.match_id;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export async function deleteMatch(matchId) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query(
+      'DELETE d FROM deliveries d JOIN innings i ON i.id = d.innings_id WHERE i.match_id = ?',
+      [matchId]
+    );
+    await conn.query('DELETE FROM innings WHERE match_id = ?', [matchId]);
+    const [result] = await conn.query('DELETE FROM matches WHERE id = ?', [matchId]);
+    await conn.commit();
+    return result.affectedRows > 0;
   } catch (err) {
     await conn.rollback();
     throw err;

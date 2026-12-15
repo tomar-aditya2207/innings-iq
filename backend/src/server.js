@@ -5,7 +5,7 @@ import dotenv from 'dotenv';
 import { WebSocketServer } from 'ws';
 import { pool } from './db.js';
 import { calculateDlsTarget } from './dls.js';
-import { getMatchState, startInnings, recordBall, undoLastBall } from './scoringService.js';
+import { getMatchState, startInnings, recordBall, undoLastBall, deleteMatch } from './scoringService.js';
 
 dotenv.config();
 
@@ -16,13 +16,17 @@ app.use(express.json());
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
 
+function broadcastPayload(payload) {
+  const serialized = JSON.stringify(payload);
+  for (const client of wss.clients) {
+    if (client.readyState === 1) client.send(serialized);
+  }
+}
+
 async function broadcastMatch(matchId) {
   const state = await getMatchState(matchId);
   if (!state) return;
-  const payload = JSON.stringify({ type: 'MATCH_UPDATE', matchId: Number(matchId), data: state });
-  for (const client of wss.clients) {
-    if (client.readyState === 1) client.send(payload);
-  }
+  broadcastPayload({ type: 'MATCH_UPDATE', matchId: Number(matchId), data: state });
 }
 
 app.get('/api/health', async (_req, res) => {
@@ -65,6 +69,18 @@ app.get('/api/matches/:id', async (req, res) => {
   const state = await getMatchState(req.params.id);
   if (!state) return res.status(404).json({ error: 'Match not found' });
   res.json(state);
+});
+
+app.delete('/api/matches/:id', async (req, res) => {
+  try {
+    const matchId = Number(req.params.id);
+    const deleted = await deleteMatch(matchId);
+    if (!deleted) return res.status(404).json({ error: 'Match not found' });
+    broadcastPayload({ type: 'MATCH_DELETED', matchId });
+    res.json({ ok: true, deletedMatchId: matchId });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 app.post('/api/matches/:id/innings', async (req, res) => {

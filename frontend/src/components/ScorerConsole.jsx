@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api.js';
 
-export default function ScorerConsole({ matchState, players, onStateUpdate }) {
+export default function ScorerConsole({ matchState, players, onStateUpdate, onMatchTerminated }) {
   const match = matchState?.match;
   const currentInnings = matchState?.currentInnings;
+  const activeCrease = matchState?.activeCrease;
 
   const [battingTeamId, setBattingTeamId] = useState(match?.team_a_id || '');
   const [strikerId, setStrikerId] = useState('');
@@ -11,6 +12,7 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
   const [bowlerId, setBowlerId] = useState('');
   const [isWicket, setIsWicket] = useState(false);
   const [wicketType, setWicketType] = useState('Caught');
+  const [dismissedWho, setDismissedWho] = useState('STRIKER');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -37,8 +39,40 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
     }
   }, [activeBatTeam, activeBowlTeam, players.length]);
 
+  useEffect(() => {
+    if (!activeCrease) return;
+
+    const pickNextAvailable = (occupiedId) =>
+      batters.find((b) => String(b.id) !== String(occupiedId))?.id || '';
+
+    if (activeCrease.strikerId && activeCrease.nonStrikerId) {
+      setStrikerId(activeCrease.strikerId);
+      setNonStrikerId(activeCrease.nonStrikerId);
+    } else if (!activeCrease.strikerId && activeCrease.nonStrikerId) {
+      setNonStrikerId(activeCrease.nonStrikerId);
+      setStrikerId(pickNextAvailable(activeCrease.nonStrikerId));
+    } else if (activeCrease.strikerId && !activeCrease.nonStrikerId) {
+      setStrikerId(activeCrease.strikerId);
+      setNonStrikerId(pickNextAvailable(activeCrease.strikerId));
+    }
+
+    if (activeCrease.bowlerId) {
+      setBowlerId(activeCrease.bowlerId);
+    }
+  }, [
+    currentInnings?.id,
+    currentInnings?.legal_balls,
+    currentInnings?.total_runs,
+    currentInnings?.wickets
+  ]);
+
   if (!match) {
     return <div className="card">Select a match from Schedule &amp; Teams to start scoring.</div>;
+  }
+
+  function handleSwapEnds() {
+    setStrikerId(nonStrikerId);
+    setNonStrikerId(strikerId);
   }
 
   async function handleStartInnings(inningsNum) {
@@ -59,7 +93,12 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
 
   async function sendBall({ runsOffBat = 0, extraType = 'NONE', extraRuns = 0 }) {
     setError('');
+    if (String(strikerId) === String(nonStrikerId)) {
+      setError('Striker and Non-striker must be different batters.');
+      return;
+    }
     try {
+      const outId = dismissedWho === 'NON_STRIKER' ? Number(nonStrikerId) : Number(strikerId);
       const updated = await apiRequest(`/api/innings/${currentInnings.id}/balls`, {
         method: 'POST',
         body: JSON.stringify({
@@ -71,10 +110,11 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
           extraRuns,
           isWicket,
           wicketType: isWicket ? wicketType : null,
-          dismissedPlayerId: isWicket ? Number(strikerId) : null
+          dismissedPlayerId: isWicket ? outId : null
         })
       });
       setIsWicket(false);
+      setDismissedWho('STRIKER');
       onStateUpdate(updated);
     } catch (err) {
       setError(err.message);
@@ -83,13 +123,39 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
 
   async function handleUndo() {
     if (!currentInnings) return;
-    const updated = await apiRequest(`/api/innings/${currentInnings.id}/undo`, { method: 'POST' });
-    onStateUpdate(updated);
+    setError('');
+    try {
+      const updated = await apiRequest(`/api/innings/${currentInnings.id}/undo`, { method: 'POST' });
+      onStateUpdate(updated);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleTerminateMatch() {
+    const confirmed = window.confirm(
+      `Terminate "${match.title}" and permanently delete all its innings and ball history?`
+    );
+    if (!confirmed) return;
+
+    setError('');
+    try {
+      await apiRequest(`/api/matches/${match.id}`, { method: 'DELETE' });
+      onMatchTerminated?.(match.id);
+    } catch (err) {
+      setError(err.message || 'Could not terminate match');
+    }
   }
 
   return (
     <div className="card">
-      <h3>Scorer Console — {match.title}</h3>
+      <div className="row" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+        <h3 style={{ margin: 0 }}>Scorer Console — {match.title}</h3>
+        <button className="danger" onClick={handleTerminateMatch}>
+          Terminate Match
+        </button>
+      </div>
+
       <div className="row" style={{ marginBottom: 12 }}>
         <label className="muted">Batting team:</label>
         <select value={battingTeamId} onChange={(e) => setBattingTeamId(e.target.value)}>
@@ -112,10 +178,13 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
             <select value={strikerId} onChange={(e) => setStrikerId(e.target.value)}>
               {batters.map((p) => (
                 <option key={p.id} value={p.id}>
-                  Striker: {p.full_name}
+                  Striker *: {p.full_name}
                 </option>
               ))}
             </select>
+            <button type="button" onClick={handleSwapEnds}>
+              ⇄ Swap Strike
+            </button>
             <select value={nonStrikerId} onChange={(e) => setNonStrikerId(e.target.value)}>
               {batters.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -148,13 +217,21 @@ export default function ScorerConsole({ matchState, players, onStateUpdate }) {
               {isWicket ? 'WICKET: ON' : 'WICKET?'}
             </button>
             {isWicket && (
-              <select value={wicketType} onChange={(e) => setWicketType(e.target.value)}>
-                <option>Caught</option>
-                <option>Bowled</option>
-                <option>LBW</option>
-                <option>Run Out</option>
-                <option>Stumped</option>
-              </select>
+              <>
+                <select value={wicketType} onChange={(e) => setWicketType(e.target.value)}>
+                  <option>Caught</option>
+                  <option>Bowled</option>
+                  <option>LBW</option>
+                  <option>Run Out</option>
+                  <option>Stumped</option>
+                </select>
+                {wicketType === 'Run Out' && (
+                  <select value={dismissedWho} onChange={(e) => setDismissedWho(e.target.value)}>
+                    <option value="STRIKER">Out: Striker</option>
+                    <option value="NON_STRIKER">Out: Non-striker</option>
+                  </select>
+                )}
+              </>
             )}
             <button onClick={handleUndo}>Undo Last Ball</button>
           </div>

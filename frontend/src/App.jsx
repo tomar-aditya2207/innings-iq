@@ -25,7 +25,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!selectedMatchId) return;
+    if (!selectedMatchId) {
+      setMatchState(null);
+      return;
+    }
     apiRequest(`/api/matches/${selectedMatchId}`).then(setMatchState).catch(() => {});
   }, [selectedMatchId]);
 
@@ -38,9 +41,24 @@ export default function App() {
       if (msg.type === 'MATCH_UPDATE' && Number(msg.matchId) === Number(selectedMatchId)) {
         setMatchState(msg.data);
       }
+      if (msg.type === 'MATCH_DELETED' && Number(msg.matchId) === Number(selectedMatchId)) {
+        setSelectedMatchId(null);
+        setMatchState(null);
+        setTab('schedule');
+        loadBootstrap().catch(() => {});
+      }
     };
     return () => ws.close();
   }, [selectedMatchId]);
+
+  async function handleMatchTerminated(deletedId) {
+    if (Number(selectedMatchId) === Number(deletedId)) {
+      setSelectedMatchId(null);
+      setMatchState(null);
+    }
+    setTab('schedule');
+    await loadBootstrap().catch(() => {});
+  }
 
   return (
     <div className="app-shell">
@@ -89,9 +107,14 @@ export default function App() {
           matchState={matchState}
           players={bootstrap.players}
           onStateUpdate={setMatchState}
+          onMatchTerminated={handleMatchTerminated}
         />
       )}
       {tab === 'stats' && <StatsAndDls />}
+
+      <footer className="muted" style={{ marginTop: 28, textAlign: 'center', fontSize: 12 }}>
+        Made by adt&amp;co.
+      </footer>
     </div>
   );
 }
