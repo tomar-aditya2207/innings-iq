@@ -1,110 +1,224 @@
-import http from 'http';
 import express from 'express';
 import cors from 'cors';
+import mysql from 'mysql2/promise';
 import dotenv from 'dotenv';
-import { WebSocketServer } from 'ws';
-import { pool } from './db.js';
-import { calculateDlsTarget } from './dls.js';
-import { getMatchState, startInnings, recordBall, undoLastBall } from './scoringService.js';
 
 dotenv.config();
 
 const app = express();
-app.use(cors({ origin: process.env.CORS_ORIGIN || '*' }));
+const PORT = Number(process.env.PORT || 4000);
+
+const allowedOrigin = (process.env.CORS_ORIGIN || '*').replace(/\/+$/, '');
+app.use(
+  cors({
+    origin: allowedOrigin === '*' ? true : allowedOrigin,
+    credentials: true,
+  })
+);
 app.use(express.json());
 
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const pool = mysql.createPool({
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT || 4000),
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  ssl:
+    process.env.DB_SSL === 'false'
+      ? undefined
+      : { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+  waitForConnections: true,
+  connectionLimit: 10,
+});
 
-async function broadcastMatch(matchId) {
-  const state = await getMatchState(matchId);
-  if (!state) return;
-  const payload = JSON.stringify({ type: 'MATCH_UPDATE', matchId: Number(matchId), data: state });
-  for (const client of wss.clients) {
-    if (client.readyState === 1) client.send(payload);
+function resolveNextBatters({
+  strikerId,
+  nonStrikerId,
+  runsCompleted = 0,
+  isBoundary = false,
+  isLegalDelivery = true,
+  legalBallsInOverBefore = 0,
+  dismissal = null,
+}) {
+  let striker = strikerId;
+  let nonStriker = nonStrikerId;
+
+  const swapEnds = () => {
+    [striker, nonStriker] = [nonStriker, striker];
+  };
+
+  if (!isBoundary && runsCompleted % 2 === 1) {
+    swapEnds();
   }
+
+  if (dismissal && dismissal.incomingBatterId) {
+    if (dismissal.type === 'caught') {
+      const surviving =
+        String(strikerId) === String(dismissal.outBatterId) ? nonStrikerId : strikerId;
+      striker = dismissal.incomingBatterId;
+      nonStriker = surviving;
+    } else if (String(dismissal.outBatterId) === String(striker)) {
+      striker = dismissal.incomingBatterId;
+    } else if (String(dismissal.outBatterId) === String(nonStriker)) {
+      nonStriker = dismissal.incomingBatterId;
+    }
+  }
+
+  const overCompleted = isLegalDelivery && legalBallsInOverBefore + 1 === 6;
+  if (overCompleted) {
+    swapEnds();
+  }
+
+  return { strikerId: striker, nonStrikerId: nonStriker, overCompleted };
 }
 
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
-    res.json({ ok: true, status: 'Innings IQ API & DB Online' });
+    return res.json({ ok: true, status: 'Innings IQ API & DB Online' });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 
 app.get('/api/bootstrap', async (_req, res) => {
-  const [matches] = await pool.query(
-    `SELECT m.*, g.name AS ground_name, g.city AS ground_city,
-            ta.name AS team_a_name, ta.short_name AS team_a_short,
-            tb.name AS team_b_name, tb.short_name AS team_b_short
-     FROM matches m
-     LEFT JOIN grounds g ON g.id = m.ground_id
-     JOIN teams ta ON ta.id = m.team_a_id
-     JOIN teams tb ON tb.id = m.team_b_id
-     ORDER BY m.id DESC`
-  );
-  const [teams] = await pool.query('SELECT * FROM teams ORDER BY id ASC');
-  const [grounds] = await pool.query('SELECT * FROM grounds ORDER BY id ASC');
-  const [players] = await pool.query('SELECT * FROM players ORDER BY team_id, id');
-  res.json({ matches, teams, grounds, players });
+  try {
+    const [teams] = await pool.query('SELECT * FROM teams ORDER BY id ASC');
+    const [players] = await pool.query('SELECT * FROM players ORDER BY id ASC');
+    const [matches] = await pool.query('SELECT * FROM matches ORDER BY id DESC');
+    return res.json({ teams, players, matches });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.get('/api/matches', async (_req, res) => {
+  try {
+    const [matches] = await pool.query('SELECT * FROM matches ORDER BY id DESC');
+    return res.json(matches);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 app.post('/api/matches', async (req, res) => {
-  const { title, groundId, teamAId, teamBId, oversLimit = 20 } = req.body;
-  const [result] = await pool.query(
-    `INSERT INTO matches (title, ground_id, team_a_id, team_b_id, overs_limit)
-     VALUES (?, ?, ?, ?, ?)`,
-    [title, groundId || null, teamAId, teamBId, Number(oversLimit) || 20]
-  );
-  res.status(201).json({ id: result.insertId });
+  const { title, teamAId, teamBId, overs = 20 } = req.body;
+  try {
+    const [result] = await pool.execute(
+      'INSERT INTO matches (title, team_a_id, team_b_id, overs) VALUES (?, ?, ?, ?)',
+      [title, teamAId, teamBId, Number(overs)]
+    );
+    const [rows] = await pool.execute('SELECT * FROM matches WHERE id = ?', [result.insertId]);
+    return res.status(201).json(rows[0]);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
-app.get('/api/matches/:id', async (req, res) => {
-  const state = await getMatchState(req.params.id);
-  if (!state) return res.status(404).json({ error: 'Match not found' });
-  res.json(state);
+app.post('/api/matches/:matchId/balls', async (req, res) => {
+  const { matchId } = req.params;
+  const {
+    strikerId = null,
+    nonStrikerId = null,
+    bowlerId = null,
+    runs = 0,
+    isBoundary = false,
+    extraType = null,
+    isLegalDelivery = extraType !== 'wide' && extraType !== 'no_ball',
+    isWicket = false,
+    dismissalType = null,
+    incomingBatterId = null,
+  } = req.body;
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [countRows] = await conn.execute(
+      'SELECT COUNT(*) AS legalCount FROM balls WHERE match_id = ? AND is_legal = 1',
+      [matchId]
+    );
+    const legalBallsInOverBefore = Number(countRows[0]?.legalCount || 0) % 6;
+
+    const next = resolveNextBatters({
+      strikerId,
+      nonStrikerId,
+      runsCompleted: Number(runs),
+      isBoundary: Boolean(isBoundary),
+      isLegalDelivery: Boolean(isLegalDelivery),
+      legalBallsInOverBefore,
+      dismissal: isWicket
+        ? {
+            type: dismissalType,
+            outBatterId: strikerId,
+            incomingBatterId,
+          }
+        : null,
+    });
+
+    await conn.execute(
+      `INSERT INTO balls
+        (match_id, striker_id, non_striker_id, bowler_id, runs, extra_type, is_legal, is_wicket, dismissal_type)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        matchId,
+        strikerId,
+        nonStrikerId,
+        bowlerId,
+        Number(runs),
+        extraType,
+        isLegalDelivery ? 1 : 0,
+        isWicket ? 1 : 0,
+        isWicket ? dismissalType : null,
+      ]
+    );
+
+    const [balls] = await conn.execute('SELECT * FROM balls WHERE match_id = ? ORDER BY id ASC', [
+      matchId,
+    ]);
+    const [matchRows] = await conn.execute('SELECT * FROM matches WHERE id = ?', [matchId]);
+    await conn.commit();
+
+    const totalLegalBalls = balls.filter((b) => Boolean(b.is_legal)).length;
+    return res.json({
+      match: matchRows[0] || { id: Number(matchId) },
+      strikerId: next.strikerId,
+      nonStrikerId: next.nonStrikerId,
+      bowlerId,
+      legalBallsInOver: totalLegalBalls % 6,
+      overCompleted: next.overCompleted,
+      balls,
+    });
+  } catch (err) {
+    await conn.rollback();
+    return res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
 });
 
-app.post('/api/matches/:id/innings', async (req, res) => {
-  const inningsId = await startInnings({
-    matchId: Number(req.params.id),
-    battingTeamId: Number(req.body.battingTeamId),
-    bowlingTeamId: Number(req.body.bowlingTeamId)
-  });
-  await broadcastMatch(req.params.id);
-  res.status(201).json({ inningsId });
+app.delete('/api/matches/:matchId', async (req, res) => {
+  const { matchId } = req.params;
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.execute('DELETE FROM balls WHERE match_id = ?', [matchId]);
+    await conn.execute('DELETE FROM innings WHERE match_id = ?', [matchId]);
+    const [result] = await conn.execute('DELETE FROM matches WHERE id = ?', [matchId]);
+    await conn.commit();
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Match not found' });
+    }
+    return res.json({ ok: true, deletedMatchId: matchId });
+  } catch (err) {
+    await conn.rollback();
+    return res.status(500).json({ error: 'Failed to terminate match' });
+  } finally {
+    conn.release();
+  }
 });
 
-app.post('/api/innings/:id/balls', async (req, res) => {
-  const matchId = await recordBall({ inningsId: Number(req.params.id), ...req.body });
-  await broadcastMatch(matchId);
-  res.status(201).json(await getMatchState(matchId));
-});
-
-app.post('/api/innings/:id/undo', async (req, res) => {
-  const matchId = await undoLastBall(Number(req.params.id));
-  if (matchId) await broadcastMatch(matchId);
-  res.json(matchId ? await getMatchState(matchId) : { ok: true });
-});
-
-app.get('/api/stats', async (_req, res) => {
-  const [rows] = await pool.query(
-    `SELECT p.id, p.full_name, p.role, t.short_name AS team_short, s.*
-     FROM players p
-     JOIN teams t ON t.id = p.team_id
-     JOIN player_career_stats s ON s.player_id = p.id
-     ORDER BY s.runs_scored DESC, s.wickets_taken DESC, p.id ASC`
-  );
-  res.json(rows);
-});
-
-app.post('/api/dls', (req, res) => {
-  res.json(calculateDlsTarget(req.body));
-});
-
-const port = Number(process.env.PORT || 5000);
-server.listen(port, () => {
-  console.log(`Innings IQ server running on port ${port}`);
+app.listen(PORT, () => {
+  console.log(`Innings IQ backend running on port ${PORT}`);
 });

@@ -1,86 +1,76 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, WS_URL } from './api.js';
-import ScheduleView from './components/ScheduleView.jsx';
-import ViewerBoard from './components/ViewerBoard.jsx';
-import ScorerConsole from './components/ScorerConsole.jsx';
-import StatsAndDls from './components/StatsAndDls.jsx';
+import { apiRequest } from './api';
+import ScheduleView from './components/ScheduleView';
+import ViewerBoard from './components/ViewerBoard';
+import ScorerConsole from './components/ScorerConsole';
+import StatsAndDls from './components/StatsAndDls';
 
 export default function App() {
   const [tab, setTab] = useState('schedule');
-  const [bootstrap, setBootstrap] = useState({ matches: [], teams: [], grounds: [], players: [] });
-  const [selectedMatchId, setSelectedMatchId] = useState(null);
+  const [online, setOnline] = useState(false);
+  const [bootstrap, setBootstrap] = useState({ teams: [], players: [], matches: [] });
   const [matchState, setMatchState] = useState(null);
-  const [wsOnline, setWsOnline] = useState(false);
 
   async function loadBootstrap() {
-    const data = await apiRequest('/api/bootstrap');
-    setBootstrap(data);
-    if (!selectedMatchId && data.matches.length > 0) {
-      setSelectedMatchId(data.matches[0].id);
+    try {
+      const data = await apiRequest('/api/bootstrap');
+      setBootstrap({
+        teams: data.teams || [],
+        players: data.players || [],
+        matches: data.matches || [],
+      });
+      setOnline(true);
+    } catch {
+      setOnline(false);
     }
   }
 
   useEffect(() => {
-    loadBootstrap().catch(() => {});
+    loadBootstrap();
   }, []);
 
-  useEffect(() => {
-    if (!selectedMatchId) return;
-    apiRequest(`/api/matches/${selectedMatchId}`).then(setMatchState).catch(() => {});
-  }, [selectedMatchId]);
-
-  useEffect(() => {
-    const ws = new WebSocket(WS_URL);
-    ws.onopen = () => setWsOnline(true);
-    ws.onclose = () => setWsOnline(false);
-    ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
-      if (msg.type === 'MATCH_UPDATE' && Number(msg.matchId) === Number(selectedMatchId)) {
-        setMatchState(msg.data);
-      }
-    };
-    return () => ws.close();
-  }, [selectedMatchId]);
+  function handleStateUpdate(nextState) {
+    setMatchState(nextState);
+    if (nextState === null) {
+      loadBootstrap();
+    }
+  }
 
   return (
     <div className="app-shell">
-      <div className="topbar">
-        <div className="brand">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
           <h1>Innings IQ</h1>
           <p>Live ball-by-ball cricket scoring &amp; career stats</p>
         </div>
-        <span className={`badge ${wsOnline ? 'live' : 'off'}`}>
-          {wsOnline ? 'LIVE SYNC ON' : 'RECONNECTING'}
+        <span className={online ? 'badge-online' : 'badge-reconnecting'}>
+          {online ? 'LIVE SYNC ON' : 'RECONNECTING'}
         </span>
-      </div>
+      </header>
 
-      <div className="tabs">
-        <button className={tab === 'schedule' ? 'active' : ''} onClick={() => setTab('schedule')}>
+      <nav className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => setTab('schedule')}>
           Schedule &amp; Teams
         </button>
-        <button className={tab === 'viewer' ? 'active' : ''} onClick={() => setTab('viewer')}>
+        <button type="button" onClick={() => setTab('viewer')}>
           Live Scoreboard
         </button>
-        <button className={tab === 'scorer' ? 'active' : ''} onClick={() => setTab('scorer')}>
+        <button type="button" onClick={() => setTab('scorer')}>
           Scorer Console
         </button>
-        <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>
+        <button type="button" onClick={() => setTab('stats')}>
           Career Stats &amp; DLS
         </button>
-      </div>
+      </nav>
 
       {tab === 'schedule' && (
         <ScheduleView
           bootstrap={bootstrap}
-          onRefresh={loadBootstrap}
-          onOpenViewer={(id) => {
-            setSelectedMatchId(id);
-            setTab('viewer');
-          }}
-          onOpenScorer={(id) => {
-            setSelectedMatchId(id);
+          onMatchSelected={(m) => {
+            setMatchState(m);
             setTab('scorer');
           }}
+          onRefresh={loadBootstrap}
         />
       )}
       {tab === 'viewer' && <ViewerBoard matchState={matchState} />}
@@ -88,10 +78,14 @@ export default function App() {
         <ScorerConsole
           matchState={matchState}
           players={bootstrap.players}
-          onStateUpdate={setMatchState}
+          onStateUpdate={handleStateUpdate}
         />
       )}
       {tab === 'stats' && <StatsAndDls />}
+
+      <footer className="mt-10 pb-4 text-center text-xs text-slate-500">
+        Made by adt&amp;co.
+      </footer>
     </div>
   );
 }
