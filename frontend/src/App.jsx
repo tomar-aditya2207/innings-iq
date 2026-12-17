@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, WS_URL } from './api.js';
+import { apiRequest } from './api.js';
 import ScheduleView from './components/ScheduleView.jsx';
 import ViewerBoard from './components/ViewerBoard.jsx';
 import ScorerConsole from './components/ScorerConsole.jsx';
@@ -29,26 +29,26 @@ export default function App() {
       setMatchState(null);
       return;
     }
-    apiRequest(`/api/matches/${selectedMatchId}`).then(setMatchState).catch(() => {});
-  }, [selectedMatchId]);
 
-  useEffect(() => {
-    const ws = new WebSocket(WS_URL);
-    ws.onopen = () => setWsOnline(true);
-    ws.onclose = () => setWsOnline(false);
-    ws.onmessage = (event) => {
-      const msg = JSON.parse(event.data);
-      if (msg.type === 'MATCH_UPDATE' && Number(msg.matchId) === Number(selectedMatchId)) {
-        setMatchState(msg.data);
+    let active = true;
+    async function poll() {
+      try {
+        const data = await apiRequest(`/api/matches/${selectedMatchId}`);
+        if (active) {
+          setMatchState(data);
+          setWsOnline(true);
+        }
+      } catch {
+        if (active) setWsOnline(false);
       }
-      if (msg.type === 'MATCH_DELETED' && Number(msg.matchId) === Number(selectedMatchId)) {
-        setSelectedMatchId(null);
-        setMatchState(null);
-        setTab('schedule');
-        loadBootstrap().catch(() => {});
-      }
+    }
+
+    poll();
+    const timer = setInterval(poll, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
     };
-    return () => ws.close();
   }, [selectedMatchId]);
 
   async function handleMatchTerminated(deletedId) {
