@@ -26,9 +26,9 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
         method: 'POST',
         body: JSON.stringify({
           title: title.trim(),
-          groundId: Number(groundId) || null,
-          teamAId: Number(teamAId),
-          teamBId: Number(teamBId),
+          groundId: Number(groundId) || bootstrap.grounds?.[0]?.id || null,
+          teamAId: Number(teamAId) || bootstrap.teams?.[0]?.id,
+          teamBId: Number(teamBId) || bootstrap.teams?.[1]?.id || bootstrap.teams?.[0]?.id,
           oversLimit: Number(oversLimit) || 20
         })
       });
