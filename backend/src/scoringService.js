@@ -416,4 +416,28 @@ export async function undoLastBall(inningsId) {
       [totalAdded, last.is_wicket ? 1 : 0, isLegal ? 1 : 0, inningsId]
     );
     await conn.query(
-      `UPDATE player
+   `UPDATE player_career_stats
+    SET runs_scored = GREATEST(0, runs_scored - ?),
+        balls_faced = GREATEST(0, balls_faced - ?),
+        fours = GREATEST(0, fours - ?),
+        sixes = GREATEST(0, sixes - ?)
+    WHERE player_id = ?`,
+   [
+     last.runs_off_bat,
+     ballFaced,
+     last.runs_off_bat === 4 ? 1 : 0,
+     last.runs_off_bat === 6 ? 1 : 0,
+     last.striker_id
+   ]
+ );
+ await conn.query(
+   `UPDATE player_career_stats
+    SET balls_bowled = GREATEST(0, balls_bowled - ?),
+        runs_conceded = GREATEST(0, runs_conceded - ?),
+        wickets_taken = GREATEST(0, wickets_taken - ?)
+    WHERE player_id = ?`,
+   [isLegal ? 1 : 0, bowlerRuns, bowlerWicket, last.bowler_id]
+ );
+
+ await conn.commit();
+ return inn.match_id;
