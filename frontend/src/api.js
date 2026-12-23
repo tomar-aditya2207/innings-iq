@@ -2,6 +2,8 @@ export const API_URL = '';
 export const WS_URL = '';
 
 const TOKEN_STORAGE_KEY = 'innings_iq_creator_tokens';
+const SITE_PW_KEY = 'innings_iq_site_password';
+const ADMIN_PW_KEY = 'innings_iq_admin_password';
 
 function readTokenMap() {
   try {
@@ -36,14 +38,53 @@ export function hasCreatorToken(matchId) {
   return Boolean(getCreatorToken(matchId));
 }
 
+export function saveSitePassword(pw) {
+  if (pw) sessionStorage.setItem(SITE_PW_KEY, String(pw));
+}
+
+export function getSitePassword() {
+  return sessionStorage.getItem(SITE_PW_KEY) || null;
+}
+
+export function isSiteUnlocked() {
+  return Boolean(getSitePassword());
+}
+
+export function saveAdminPassword(pw) {
+  if (pw) sessionStorage.setItem(ADMIN_PW_KEY, String(pw));
+}
+
+export function getAdminPassword() {
+  return sessionStorage.getItem(ADMIN_PW_KEY) || null;
+}
+
+export function clearAdminPassword() {
+  sessionStorage.removeItem(ADMIN_PW_KEY);
+}
+
+export function isAdminLoggedIn() {
+  return Boolean(getAdminPassword());
+}
+
 export async function apiRequest(path, options = {}) {
   const { creatorToken, headers = {}, ...rest } = options;
   const finalHeaders = {
     'Content-Type': 'application/json',
     ...headers
   };
+
   if (creatorToken) {
     finalHeaders['X-Creator-Token'] = creatorToken;
+  }
+
+  const sitePassword = getSitePassword();
+  if (sitePassword) {
+    finalHeaders['X-Site-Password'] = sitePassword;
+  }
+
+  const adminPassword = getAdminPassword();
+  if (adminPassword) {
+    finalHeaders['X-Admin-Password'] = adminPassword;
   }
 
   const res = await fetch(`${API_URL}${path}`, {

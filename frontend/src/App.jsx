@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { apiRequest, hasCreatorToken, saveCreatorToken } from './api.js';
+import {
+  apiRequest,
+  hasCreatorToken,
+  saveCreatorToken,
+  isSiteUnlocked,
+  saveSitePassword,
+  isAdminLoggedIn,
+  saveAdminPassword,
+  clearAdminPassword
+} from './api.js';
 import ScheduleView from './components/ScheduleView.jsx';
 import ViewerBoard from './components/ViewerBoard.jsx';
 import ScorerConsole from './components/ScorerConsole.jsx';
@@ -11,6 +20,12 @@ export default function App() {
   const [selectedMatchId, setSelectedMatchId] = useState(null);
   const [matchState, setMatchState] = useState(null);
   const [apiOnline, setApiOnline] = useState(false);
+
+  const [siteUnlocked, setSiteUnlocked] = useState(isSiteUnlocked());
+  const [sitePwInput, setSitePwInput] = useState('');
+  const [sitePwError, setSitePwError] = useState('');
+
+  const [isAdmin, setIsAdmin] = useState(isAdminLoggedIn());
 
   async function loadBootstrap() {
     try {
@@ -36,18 +51,19 @@ export default function App() {
       if (scorerParam) {
         saveCreatorToken(matchParam, scorerParam);
         setTab('scorer');
-        // Strip the secret token from the address bar so it isn't leaked in screenshots
         window.history.replaceState({}, '', `/?match=${matchParam}`);
       } else {
         setTab('viewer');
       }
     }
-    loadBootstrap();
+    if (isSiteUnlocked()) {
+      loadBootstrap();
+    }
   }, []);
 
-  // Poll live match state every 2 seconds (replaces WebSocket on Vercel Serverless)
+  // Poll live match state every 2 seconds (only when unlocked)
   useEffect(() => {
-    if (!selectedMatchId) {
+    if (!siteUnlocked || !selectedMatchId) {
       setMatchState(null);
       return;
     }
@@ -79,7 +95,44 @@ export default function App() {
       active = false;
       clearInterval(timer);
     };
-  }, [selectedMatchId]);
+  }, [siteUnlocked, selectedMatchId]);
+
+  async function handleSiteLogin(e) {
+    e.preventDefault();
+    setSitePwError('');
+    try {
+      await apiRequest('/api/auth/site-login', {
+        method: 'POST',
+        body: JSON.stringify({ password: sitePwInput })
+      });
+      saveSitePassword(sitePwInput);
+      setSiteUnlocked(true);
+      setSitePwInput('');
+      loadBootstrap();
+    } catch (err) {
+      setSitePwError(err.message || 'Incorrect site password.');
+    }
+  }
+
+  async function handleAdminToggle() {
+    if (isAdmin) {
+      clearAdminPassword();
+      setIsAdmin(false);
+      return;
+    }
+    const pw = window.prompt('Enter Owner/Admin password:');
+    if (!pw) return;
+    try {
+      await apiRequest('/api/auth/admin-login', {
+        method: 'POST',
+        body: JSON.stringify({ password: pw })
+      });
+      saveAdminPassword(pw);
+      setIsAdmin(true);
+    } catch (err) {
+      window.alert(err.message || 'Incorrect admin password.');
+    }
+  }
 
   async function handleMatchTerminated(deletedId) {
     if (Number(selectedMatchId) === Number(deletedId)) {
@@ -90,7 +143,31 @@ export default function App() {
     await loadBootstrap();
   }
 
-  const canScoreSelected = selectedMatchId ? hasCreatorToken(selectedMatchId) : false;
+  if (!siteUnlocked) {
+    return (
+      <div className="app-shell" style={{ maxWidth: 420, marginTop: 80 }}>
+        <form className="card" onSubmit={handleSiteLogin}>
+          <h2 style={{ marginTop: 0 }}>Innings IQ</h2>
+          <p className="muted" style={{ fontSize: 13 }}>
+            Enter the site password to access Innings IQ.
+          </p>
+          <input
+            type="password"
+            placeholder="Enter site password"
+            value={sitePwInput}
+            onChange={(e) => setSitePwInput(e.target.value)}
+            style={{ width: '100%', marginBottom: 10 }}
+          />
+          <button type="submit" className="primary" style={{ width: '100%' }}>
+            Enter Site
+          </button>
+          {sitePwError && <p style={{ color: '#f87171', marginTop: 10 }}>{sitePwError}</p>}
+        </form>
+      </div>
+    );
+  }
+
+  const canScoreSelected = selectedMatchId ? (hasCreatorToken(selectedMatchId) || isAdmin) : false;
 
   return (
     <div className="app-shell">
@@ -99,9 +176,14 @@ export default function App() {
           <h1>Innings IQ</h1>
           <p>Live ball-by-ball cricket scoring &amp; career stats</p>
         </div>
-        <span className={`badge ${apiOnline ? 'live' : 'off'}`}>
-          {apiOnline ? 'LIVE SYNC ON' : 'RECONNECTING'}
-        </span>
+        <div className="row" style={{ gap: 8 }}>
+          <button type="button" onClick={handleAdminToggle}>
+            {isAdmin ? 'Admin Mode: ON (Lock)' : 'Admin Login'}
+          </button>
+          <span className={`badge ${apiOnline ? 'live' : 'off'}`}>
+            {apiOnline ? 'LIVE SYNC ON' : 'RECONNECTING'}
+          </span>
+        </div>
       </div>
 
       <div className="tabs">

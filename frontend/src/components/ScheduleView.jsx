@@ -3,6 +3,7 @@ import {
   apiRequest,
   getCreatorToken,
   hasCreatorToken,
+  isAdminLoggedIn,
   removeCreatorToken,
   saveCreatorToken
 } from '../api.js';
@@ -126,7 +127,7 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
 
   async function handleDeleteMatch(m) {
     const token = getCreatorToken(m.id);
-    if (!token) return;
+    if (!token && !isAdminLoggedIn()) return;
     const confirmed = window.confirm(
       `Terminate "${m.title}" and permanently delete all its innings and ball history?`
     );
@@ -153,7 +154,8 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
         {matches.length === 0 && <p className="muted">No matches scheduled yet. Create one below.</p>}
         <div style={{ display: 'grid', gap: 10 }}>
           {matches.map((m) => {
-            const isCreator = hasCreatorToken(m.id);
+            const hasToken = hasCreatorToken(m.id);
+            const isCreator = hasToken || isAdminLoggedIn();
             return (
               <div
                 key={m.id}
@@ -189,9 +191,11 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
                       <button type="button" className="primary" onClick={() => onOpenScorer(m.id)}>
                         Score Match
                       </button>
-                      <button type="button" onClick={() => handleCopyScorerLink(m.id)}>
-                        Copy Scorer Link
-                      </button>
+                      {hasToken && (
+                        <button type="button" onClick={() => handleCopyScorerLink(m.id)}>
+                          Copy Scorer Link
+                        </button>
+                      )}
                       <button type="button" className="danger" onClick={() => handleDeleteMatch(m)}>
                         Terminate
                       </button>

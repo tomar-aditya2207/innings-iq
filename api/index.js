@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { pool } from '../backend/src/db.js';
 import { calculateDlsTarget } from '../backend/src/dls.js';
 import {
@@ -19,16 +20,34 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
+function verifySecret(provided, configured) {
+  if (!configured || !provided) return false;
+  const a = createHash('sha256').update(String(provided), 'utf8').digest();
+  const b = createHash('sha256').update(String(configured), 'utf8').digest();
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Gate every /api/* route except health and the site login check
+app.use('/api', (req, res, next) => {
+  if (req.path === '/auth/site-login' || req.path === '/health') return next();
+  if (!process.env.SITE_PASSWORD) return next();
+  if (verifySecret(req.headers['x-site-password'], process.env.SITE_PASSWORD)) return next();
+  res.status(401).json({ error: 'Site password required.' });
+});
+
 async function requireMatchCreator(matchId, req, res) {
   const record = await getMatchCreatorHash(matchId);
   if (!record) {
     res.status(404).json({ error: 'Match not found.' });
     return false;
   }
+  if (verifySecret(req.headers['x-admin-password'], process.env.ADMIN_PASSWORD)) {
+    return true;
+  }
   const provided = req.headers['x-creator-token'];
   if (!record.creator_token_hash || !verifyCreatorToken(provided, record.creator_token_hash)) {
     res.status(403).json({
-      error: 'Only the creator of this match can score, edit, or terminate it.'
+      error: 'Only the match creator or site owner can score, edit, or terminate this match.'
     });
     return false;
   }
@@ -42,6 +61,28 @@ app.get('/api/health', async (_req, res) => {
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
+});
+
+app.post('/api/auth/site-login', (req, res) => {
+  const { password } = req.body || {};
+  if (!process.env.SITE_PASSWORD) {
+    return res.status(500).json({ error: 'SITE_PASSWORD is not configured on the server.' });
+  }
+  if (!verifySecret(password, process.env.SITE_PASSWORD)) {
+    return res.status(401).json({ error: 'Incorrect site password.' });
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/admin-login', (req, res) => {
+  const { password } = req.body || {};
+  if (!process.env.ADMIN_PASSWORD) {
+    return res.status(500).json({ error: 'ADMIN_PASSWORD is not configured on the server.' });
+  }
+  if (!verifySecret(password, process.env.ADMIN_PASSWORD)) {
+    return res.status(401).json({ error: 'Incorrect admin password.' });
+  }
+  res.json({ ok: true });
 });
 
 app.get('/api/bootstrap', async (_req, res) => {
