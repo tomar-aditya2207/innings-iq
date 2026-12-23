@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiRequest } from './api.js';
+import { apiRequest, hasCreatorToken, saveCreatorToken } from './api.js';
 import ScheduleView from './components/ScheduleView.jsx';
 import ViewerBoard from './components/ViewerBoard.jsx';
 import ScorerConsole from './components/ScorerConsole.jsx';
@@ -10,20 +10,42 @@ export default function App() {
   const [bootstrap, setBootstrap] = useState({ matches: [], teams: [], grounds: [], players: [] });
   const [selectedMatchId, setSelectedMatchId] = useState(null);
   const [matchState, setMatchState] = useState(null);
-  const [wsOnline, setWsOnline] = useState(false);
+  const [apiOnline, setApiOnline] = useState(false);
 
   async function loadBootstrap() {
-    const data = await apiRequest('/api/bootstrap');
-    setBootstrap(data);
-    if (!selectedMatchId && data.matches.length > 0) {
-      setSelectedMatchId(data.matches[0].id);
+    try {
+      const data = await apiRequest('/api/bootstrap');
+      setBootstrap(data);
+      setApiOnline(true);
+      if (!selectedMatchId && data.matches.length > 0) {
+        setSelectedMatchId(data.matches[0].id);
+      }
+    } catch {
+      setApiOnline(false);
     }
   }
 
+  // Handle shareable viewer links (?match=<id>) and creator handoff links (?match=<id>&scorer=<token>)
   useEffect(() => {
-    loadBootstrap().catch(() => {});
+    const params = new URLSearchParams(window.location.search);
+    const matchParam = Number(params.get('match') || 0);
+    const scorerParam = params.get('scorer');
+
+    if (matchParam) {
+      setSelectedMatchId(matchParam);
+      if (scorerParam) {
+        saveCreatorToken(matchParam, scorerParam);
+        setTab('scorer');
+        // Strip the secret token from the address bar so it isn't leaked in screenshots
+        window.history.replaceState({}, '', `/?match=${matchParam}`);
+      } else {
+        setTab('viewer');
+      }
+    }
+    loadBootstrap();
   }, []);
 
+  // Poll live match state every 2 seconds (replaces WebSocket on Vercel Serverless)
   useEffect(() => {
     if (!selectedMatchId) {
       setMatchState(null);
@@ -36,10 +58,18 @@ export default function App() {
         const data = await apiRequest(`/api/matches/${selectedMatchId}`);
         if (active) {
           setMatchState(data);
-          setWsOnline(true);
+          setApiOnline(true);
         }
-      } catch {
-        if (active) setWsOnline(false);
+      } catch (err) {
+        if (!active) return;
+        if (String(err.message).toLowerCase().includes('not found')) {
+          setSelectedMatchId(null);
+          setMatchState(null);
+          setTab('schedule');
+          loadBootstrap();
+        } else {
+          setApiOnline(false);
+        }
       }
     }
 
@@ -57,8 +87,10 @@ export default function App() {
       setMatchState(null);
     }
     setTab('schedule');
-    await loadBootstrap().catch(() => {});
+    await loadBootstrap();
   }
+
+  const canScoreSelected = selectedMatchId ? hasCreatorToken(selectedMatchId) : false;
 
   return (
     <div className="app-shell">
@@ -67,8 +99,8 @@ export default function App() {
           <h1>Innings IQ</h1>
           <p>Live ball-by-ball cricket scoring &amp; career stats</p>
         </div>
-        <span className={`badge ${wsOnline ? 'live' : 'off'}`}>
-          {wsOnline ? 'LIVE SYNC ON' : 'RECONNECTING'}
+        <span className={`badge ${apiOnline ? 'live' : 'off'}`}>
+          {apiOnline ? 'LIVE SYNC ON' : 'RECONNECTING'}
         </span>
       </div>
 
@@ -80,7 +112,7 @@ export default function App() {
           Live Scoreboard
         </button>
         <button className={tab === 'scorer' ? 'active' : ''} onClick={() => setTab('scorer')}>
-          Scorer Console
+          {canScoreSelected ? 'Scorer Console' : 'Scorer Console 🔒'}
         </button>
         <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>
           Career Stats &amp; DLS
@@ -108,6 +140,10 @@ export default function App() {
           players={bootstrap.players}
           onStateUpdate={setMatchState}
           onMatchTerminated={handleMatchTerminated}
+          onOpenViewer={(id) => {
+            setSelectedMatchId(id);
+            setTab('viewer');
+          }}
         />
       )}
       {tab === 'stats' && <StatsAndDls />}

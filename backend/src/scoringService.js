@@ -1,3 +1,4 @@
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { pool } from './db.js';
 
 export function formatOvers(legalBalls) {
@@ -5,8 +6,224 @@ export function formatOvers(legalBalls) {
   return `${Math.floor(balls / 6)}.${balls % 6}`;
 }
 
+export function generateCreatorToken() {
+  return randomBytes(32).toString('hex');
+}
+
+export function hashCreatorToken(token) {
+  return createHash('sha256').update(String(token), 'utf8').digest('hex');
+}
+
+export function verifyCreatorToken(providedToken, storedHash) {
+  if (!providedToken || !storedHash) return false;
+  try {
+    const providedBuf = Buffer.from(hashCreatorToken(providedToken), 'hex');
+    const storedBuf = Buffer.from(String(storedHash), 'hex');
+    if (providedBuf.length !== storedBuf.length) return false;
+    return timingSafeEqual(providedBuf, storedBuf);
+  } catch {
+    return false;
+  }
+}
+
+export function stripSensitiveMatchFields(matchRow) {
+  if (!matchRow) return null;
+  const { creator_token_hash, ...safeMatch } = matchRow;
+  return {
+    ...safeMatch,
+    isProtected: Boolean(creator_token_hash)
+  };
+}
+
+function makeShortName(teamName) {
+  const cleaned = String(teamName || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9\s]/g, '');
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words
+      .map((w) => w[0])
+      .join('')
+      .slice(0, 4)
+      .toUpperCase();
+  }
+  return (cleaned.slice(0, 3) || 'TM').toUpperCase();
+}
+
+export function computeActiveCrease(last, totalLegalBalls) {
+  if (!last) return null;
+
+  let striker = last.striker_id;
+  let nonStriker = last.non_striker_id;
+
+  const swapEnds = () => {
+    [striker, nonStriker] = [nonStriker, striker];
+  };
+
+  const extraType = last.extra_type || 'NONE';
+  const isLegal = extraType !== 'WIDE' && extraType !== 'NO_BALL';
+  const runsOffBat = Number(last.runs_off_bat || 0);
+  const extraRuns = Number(last.extra_runs || 0);
+
+  let crossingRuns = 0;
+  if (extraType === 'WIDE' || extraType === 'NO_BALL') {
+    crossingRuns = Math.max(0, extraRuns - 1) + runsOffBat;
+  } else if (extraType === 'BYE' || extraType === 'LEG_BYE') {
+    crossingRuns = extraRuns;
+  } else {
+    crossingRuns = runsOffBat;
+  }
+
+  const isWicket = Boolean(last.is_wicket);
+  const wicketType = last.wicket_type || 'Caught';
+  const dismissedId = Number(last.dismissed_player_id || last.striker_id);
+
+  if (isWicket && wicketType !== 'Run Out') {
+    // MCC Law 18.11: Caught, Bowled, LBW, Stumped, etc.
+    // Not-out batter returns to original end; incoming takes striker's end (before end-of-over swap).
+    const surviving = Number(last.striker_id) === dismissedId ? last.non_striker_id : last.striker_id;
+    striker = null;
+    nonStriker = surviving;
+  } else {
+    // Normal delivery or Run Out (physical crossings matter)
+    if (crossingRuns % 2 === 1) {
+      swapEnds();
+    }
+    if (isWicket) {
+      if (Number(striker) === dismissedId) {
+        striker = null;
+      } else if (Number(nonStriker) === dismissedId) {
+        nonStriker = null;
+      }
+    }
+  }
+
+  const overCompleted = isLegal && Number(totalLegalBalls) > 0 && Number(totalLegalBalls) % 6 === 0;
+  if (overCompleted) {
+    swapEnds();
+  }
+
+  return {
+    strikerId: striker,
+    nonStrikerId: nonStriker,
+    bowlerId: last.bowler_id,
+    overCompleted
+  };
+}
+
+export async function getMatchCreatorHash(matchId) {
+  const [[row]] = await pool.query(
+    'SELECT id, creator_token_hash FROM matches WHERE id = ?',
+    [matchId]
+  );
+  return row || null;
+}
+
+export async function getInningsMatchId(inningsId) {
+  const [[row]] = await pool.query('SELECT match_id FROM innings WHERE id = ?', [inningsId]);
+  return row?.match_id ?? null;
+}
+
+export async function createCustomMatch({ title, groundId, oversLimit, teamA, teamB }) {
+  const teamAName = String(teamA?.name || '').trim();
+  const teamBName = String(teamB?.name || '').trim();
+  const teamACount = Number(teamA?.playerCount || 0);
+  const teamBCount = Number(teamB?.playerCount || 0);
+  const teamAPlayers = Array.isArray(teamA?.players)
+    ? teamA.players.map((p) => String(p || '').trim()).filter(Boolean)
+    : [];
+  const teamBPlayers = Array.isArray(teamB?.players)
+    ? teamB.players.map((p) => String(p || '').trim()).filter(Boolean)
+    : [];
+  const overs = Number(oversLimit || 0);
+
+  if (!teamAName || !teamBName) {
+    throw Object.assign(new Error('Both team names are required.'), { status: 400 });
+  }
+  if (teamAName.toLowerCase() === teamBName.toLowerCase()) {
+    throw Object.assign(new Error('Please enter two different team names.'), { status: 400 });
+  }
+  if (!Number.isInteger(teamACount) || teamACount < 2 || teamACount > 15) {
+    throw Object.assign(new Error('Team 1 player count must be between 2 and 15.'), { status: 400 });
+  }
+  if (!Number.isInteger(teamBCount) || teamBCount < 2 || teamBCount > 15) {
+    throw Object.assign(new Error('Team 2 player count must be between 2 and 15.'), { status: 400 });
+  }
+  if (teamAPlayers.length !== teamACount) {
+    throw Object.assign(
+      new Error(`Please enter all ${teamACount} player names for${teamAName}.`),
+      { status: 400 }
+    );
+  }
+  if (teamBPlayers.length !== teamBCount) {
+    throw Object.assign(
+      new Error(`Please enter all ${teamBCount} player names for${teamBName}.`),
+      { status: 400 }
+    );
+  }
+  if (!Number.isInteger(overs) || overs < 1 || overs > 50) {
+    throw Object.assign(new Error('Overs must be a whole number between 1 and 50.'), { status: 400 });
+  }
+
+  const finalTitle = String(title || '').trim() || `${teamAName} vs${teamBName}`;
+  const creatorToken = generateCreatorToken();
+  const creatorTokenHash = hashCreatorToken(creatorToken);
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [teamARes] = await conn.query(
+      'INSERT INTO teams (name, short_name) VALUES (?, ?)',
+      [teamAName, makeShortName(teamAName)]
+    );
+    const teamAId = teamARes.insertId;
+
+    const [teamBRes] = await conn.query(
+      'INSERT INTO teams (name, short_name) VALUES (?, ?)',
+      [teamBName, makeShortName(teamBName)]
+    );
+    const teamBId = teamBRes.insertId;
+
+    for (const fullName of teamAPlayers) {
+      const [pRes] = await conn.query(
+        'INSERT INTO players (team_id, full_name, role) VALUES (?, ?, ?)',
+        [teamAId, fullName, 'All-Rounder']
+      );
+      await conn.query('INSERT INTO player_career_stats (player_id) VALUES (?)', [pRes.insertId]);
+    }
+
+    for (const fullName of teamBPlayers) {
+      const [pRes] = await conn.query(
+        'INSERT INTO players (team_id, full_name, role) VALUES (?, ?, ?)',
+        [teamBId, fullName, 'All-Rounder']
+      );
+      await conn.query('INSERT INTO player_career_stats (player_id) VALUES (?)', [pRes.insertId]);
+    }
+
+    const [matchRes] = await conn.query(
+      `INSERT INTO matches (title, ground_id, team_a_id, team_b_id, overs_limit, creator_token_hash)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [finalTitle, groundId ? Number(groundId) : null, teamAId, teamBId, overs, creatorTokenHash]
+    );
+
+    await conn.commit();
+    return {
+      id: matchRes.insertId,
+      creatorToken,
+      teamAId,
+      teamBId
+    };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
 export async function getMatchState(matchId) {
-  const [[match]] = await pool.query(
+  const [[rawMatch]] = await pool.query(
     `SELECT m.*, g.name AS ground_name, g.city AS ground_city,
             ta.name AS team_a_name, ta.short_name AS team_a_short,
             tb.name AS team_b_name, tb.short_name AS team_b_short
@@ -17,7 +234,9 @@ export async function getMatchState(matchId) {
      WHERE m.id = ?`,
     [matchId]
   );
-  if (!match) return null;
+  if (!rawMatch) return null;
+
+  const match = stripSensitiveMatchFields(rawMatch);
 
   const [innings] = await pool.query(
     `SELECT i.*, bt.name AS batting_team_name, bt.short_name AS batting_short,
@@ -47,49 +266,7 @@ export async function getMatchState(matchId) {
       [currentInnings.id]
     );
     recentDeliveries = rows;
-
-    const last = rows[0];
-    if (last) {
-      let striker = last.striker_id;
-      let nonStriker = last.non_striker_id;
-
-      const swapEnds = () => {
-        [striker, nonStriker] = [nonStriker, striker];
-      };
-
-      const isLegal = last.extra_type !== 'WIDE' && last.extra_type !== 'NO_BALL';
-      const crossingRuns =
-        last.extra_type === 'WIDE' || last.extra_type === 'NO_BALL'
-          ? Math.max(0, Number(last.extra_runs || 0) - 1) + Number(last.runs_off_bat || 0)
-          : Number(last.runs_off_bat || 0) + Number(last.extra_runs || 0);
-
-      if (crossingRuns % 2 === 1) {
-        swapEnds();
-      }
-
-      if (last.is_wicket) {
-        const outId = Number(last.dismissed_player_id || last.striker_id);
-        if (last.wicket_type === 'Caught') {
-          const surviving = Number(last.striker_id) === outId ? last.non_striker_id : last.striker_id;
-          striker = null;
-          nonStriker = surviving;
-        } else if (Number(striker) === outId) {
-          striker = null;
-        } else if (Number(nonStriker) === outId) {
-          nonStriker = null;
-        }
-      }
-
-      if (isLegal && Number(currentInnings.legal_balls) > 0 && Number(currentInnings.legal_balls) % 6 === 0) {
-        swapEnds();
-      }
-
-      activeCrease = {
-        strikerId: striker,
-        nonStrikerId: nonStriker,
-        bowlerId: last.bowler_id
-      };
-    }
+    activeCrease = computeActiveCrease(rows[0], currentInnings.legal_balls);
   }
 
   return {
@@ -239,55 +416,4 @@ export async function undoLastBall(inningsId) {
       [totalAdded, last.is_wicket ? 1 : 0, isLegal ? 1 : 0, inningsId]
     );
     await conn.query(
-      `UPDATE player_career_stats
-       SET runs_scored = GREATEST(0, runs_scored - ?),
-           balls_faced = GREATEST(0, balls_faced - ?),
-           fours = GREATEST(0, fours - ?),
-           sixes = GREATEST(0, sixes - ?)
-       WHERE player_id = ?`,
-      [
-        last.runs_off_bat,
-        ballFaced,
-        last.runs_off_bat === 4 ? 1 : 0,
-        last.runs_off_bat === 6 ? 1 : 0,
-        last.striker_id
-      ]
-    );
-    await conn.query(
-      `UPDATE player_career_stats
-       SET balls_bowled = GREATEST(0, balls_bowled - ?),
-           runs_conceded = GREATEST(0, runs_conceded - ?),
-           wickets_taken = GREATEST(0, wickets_taken - ?)
-       WHERE player_id = ?`,
-      [isLegal ? 1 : 0, bowlerRuns, bowlerWicket, last.bowler_id]
-    );
-
-    await conn.commit();
-    return inn.match_id;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
-
-export async function deleteMatch(matchId) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    await conn.query(
-      'DELETE d FROM deliveries d JOIN innings i ON i.id = d.innings_id WHERE i.match_id = ?',
-      [matchId]
-    );
-    await conn.query('DELETE FROM innings WHERE match_id = ?', [matchId]);
-    const [result] = await conn.query('DELETE FROM matches WHERE id = ?', [matchId]);
-    await conn.commit();
-    return result.affectedRows > 0;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-}
+      `UPDATE player
