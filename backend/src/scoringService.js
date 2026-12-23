@@ -385,7 +385,6 @@ export async function recordBall({
     conn.release();
   }
 }
-
 export async function undoLastBall(inningsId) {
   const conn = await pool.getConnection();
   try {
@@ -441,3 +440,30 @@ export async function undoLastBall(inningsId) {
 
  await conn.commit();
  return inn.match_id;
+ } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export async function deleteMatch(matchId) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query(
+      'DELETE d FROM deliveries d JOIN innings i ON i.id = d.innings_id WHERE i.match_id = ?',
+      [matchId]
+    );
+    await conn.query('DELETE FROM innings WHERE match_id = ?', [matchId]);
+    const [result] = await conn.query('DELETE FROM matches WHERE id = ?', [matchId]);
+    await conn.commit();
+    return result.affectedRows > 0;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
