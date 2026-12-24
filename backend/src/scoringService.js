@@ -6,6 +6,12 @@ export function formatOvers(legalBalls) {
   return `${Math.floor(balls / 6)}.${balls % 6}`;
 }
 
+export function getMaxOversPerBowler(oversLimit) {
+  const overs = Number(oversLimit || 0);
+  if (overs <= 0) return 0;
+  return Math.max(1, Math.ceil(overs / 5));
+}
+
 export function generateCreatorToken() {
   return randomBytes(32).toString('hex');
 }
@@ -151,13 +157,13 @@ export async function createCustomMatch({ title, groundId, oversLimit, teamA, te
   }
   if (teamAPlayers.length !== teamACount) {
     throw Object.assign(
-      new Error(`Please enter all ${teamACount} player names for${teamAName}.`),
+      new Error(`Please enter all ${teamACount} player names for ${teamAName}.`),
       { status: 400 }
     );
   }
   if (teamBPlayers.length !== teamBCount) {
     throw Object.assign(
-      new Error(`Please enter all ${teamBCount} player names for${teamBName}.`),
+      new Error(`Please enter all ${teamBCount} player names for ${teamBName}.`),
       { status: 400 }
     );
   }
@@ -165,7 +171,7 @@ export async function createCustomMatch({ title, groundId, oversLimit, teamA, te
     throw Object.assign(new Error('Overs must be a whole number between 1 and 50.'), { status: 400 });
   }
 
-  const finalTitle = String(title || '').trim() || `${teamAName} vs${teamBName}`;
+  const finalTitle = String(title || '').trim() || `${teamAName} vs ${teamBName}`;
   const creatorToken = generateCreatorToken();
   const creatorTokenHash = hashCreatorToken(creatorToken);
 
@@ -252,6 +258,7 @@ export async function getMatchState(matchId) {
   const currentInnings = innings[innings.length - 1] || null;
   let recentDeliveries = [];
   let activeCrease = null;
+  let inningsMeta = null;
 
   if (currentInnings) {
     const [rows] = await pool.query(
@@ -267,6 +274,53 @@ export async function getMatchState(matchId) {
     );
     recentDeliveries = rows;
     activeCrease = computeActiveCrease(rows[0], currentInnings.legal_balls);
+
+    const [[batTeamCountRow]] = await pool.query(
+      'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
+      [currentInnings.batting_team_id]
+    );
+    const battingTeamSize = Number(batTeamCountRow?.cnt || 11);
+    const maxWickets = Math.max(1, battingTeamSize - 1);
+
+    const [dismissedRows] = await pool.query(
+      `SELECT DISTINCT dismissed_player_id AS player_id
+       FROM deliveries
+       WHERE innings_id = ? AND is_wicket = 1 AND dismissed_player_id IS NOT NULL`,
+      [currentInnings.id]
+    );
+    const dismissedPlayerIds = dismissedRows.map((r) => Number(r.player_id));
+
+    const [bowlerRows] = await pool.query(
+      `SELECT bowler_id,
+              SUM(CASE WHEN extra_type NOT IN ('WIDE', 'NO_BALL') THEN 1 ELSE 0 END) AS legal_balls
+       FROM deliveries
+       WHERE innings_id = ?
+       GROUP BY bowler_id`,
+      [currentInnings.id]
+    );
+    const bowlerLegalBalls = {};
+    for (const row of bowlerRows) {
+      bowlerLegalBalls[Number(row.bowler_id)] = Number(row.legal_balls || 0);
+    }
+
+    const lastDelivery = rows[0] || null;
+    const lastOverBowlerId =
+      activeCrease?.overCompleted && lastDelivery ? Number(lastDelivery.bowler_id) : null;
+
+    inningsMeta = {
+      battingTeamSize,
+      maxWickets,
+      maxOversPerBowler: getMaxOversPerBowler(rawMatch.overs_limit),
+      dismissedPlayerIds,
+      bowlerLegalBalls,
+      lastOverBowlerId,
+      isCompleted: Boolean(currentInnings.is_completed),
+      needsNextBatter:
+        !currentInnings.is_completed &&
+        Boolean(lastDelivery?.is_wicket) &&
+        currentInnings.wickets < maxWickets,
+      needsNextBowler: !currentInnings.is_completed && Boolean(activeCrease?.overCompleted)
+    };
   }
 
   return {
@@ -276,7 +330,8 @@ export async function getMatchState(matchId) {
       ? { ...currentInnings, overs: formatOvers(currentInnings.legal_balls) }
       : null,
     recentDeliveries,
-    activeCrease
+    activeCrease,
+    inningsMeta
   };
 }
 
@@ -318,6 +373,60 @@ export async function recordBall({
     await conn.beginTransaction();
     const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
     if (!inn) throw new Error('Innings not found');
+    if (inn.is_completed) {
+      throw Object.assign(new Error('This innings is already completed.'), { status: 400 });
+    }
+
+    const [[matchRow]] = await conn.query('SELECT overs_limit FROM matches WHERE id = ?', [
+      inn.match_id
+    ]);
+    const [[batCountRow]] = await conn.query(
+      'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
+      [inn.batting_team_id]
+    );
+    const maxWickets = Math.max(1, Number(batCountRow?.cnt || 11) - 1);
+    const maxOversPerBowler = getMaxOversPerBowler(matchRow?.overs_limit || 10);
+
+    // Block dismissed batters from batting again in the same innings
+    const [dismissedCheck] = await conn.query(
+      `SELECT dismissed_player_id FROM deliveries
+       WHERE innings_id = ? AND is_wicket = 1 AND dismissed_player_id IN (?, ?) LIMIT 1`,
+      [inningsId, Number(strikerId), Number(nonStrikerId)]
+    );
+    if (dismissedCheck.length > 0) {
+      throw Object.assign(new Error('A dismissed batter cannot bat again in this innings.'), {
+        status: 400
+      });
+    }
+
+    // Block bowler who has reached max over quota
+    const [[bowlerBallsRow]] = await conn.query(
+      `SELECT SUM(CASE WHEN extra_type NOT IN ('WIDE', 'NO_BALL') THEN 1 ELSE 0 END) AS legal_balls
+       FROM deliveries WHERE innings_id = ? AND bowler_id = ?`,
+      [inningsId, Number(bowlerId)]
+    );
+    const bowlerBallsSoFar = Number(bowlerBallsRow?.legal_balls || 0);
+    if (bowlerBallsSoFar >= maxOversPerBowler * 6) {
+      throw Object.assign(
+        new Error(`This bowler has already completed the maximum ${maxOversPerBowler} over(s).`),
+        { status: 400 }
+      );
+    }
+
+    // Block consecutive overs by the same bowler
+    const [[lastDel]] = await conn.query(
+      'SELECT bowler_id, extra_type FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 1',
+      [inningsId]
+    );
+    const lastWasLegal =
+      lastDel && lastDel.extra_type !== 'WIDE' && lastDel.extra_type !== 'NO_BALL';
+    const overJustEnded = lastWasLegal && inn.legal_balls > 0 && inn.legal_balls % 6 === 0;
+    if (overJustEnded && Number(lastDel.bowler_id) === Number(bowlerId)) {
+      throw Object.assign(
+        new Error('A bowler cannot bowl two consecutive overs. Please select another bowler.'),
+        { status: 400 }
+      );
+    }
 
     const batRuns = Number(runsOffBat) || 0;
     const extRuns = Number(extraRuns) || 0;
@@ -354,6 +463,20 @@ export async function recordBall({
       [totalAdded, wicketsAdded, nextLegalBalls, inningsId]
     );
 
+    const nextWickets = inn.wickets + wicketsAdded;
+    const nextRuns = inn.total_runs + totalAdded;
+    const maxLegalBalls = Number(matchRow?.overs_limit || 0) * 6;
+    const isAllOut = nextWickets >= maxWickets;
+    const isOversDone = maxLegalBalls > 0 && nextLegalBalls >= maxLegalBalls;
+    const isTargetChased = inn.target_runs != null && nextRuns >= Number(inn.target_runs);
+
+    if (isAllOut || isOversDone || isTargetChased) {
+      await conn.query('UPDATE innings SET is_completed = TRUE WHERE id = ?', [inningsId]);
+      if (inn.innings_number >= 2) {
+        await conn.query("UPDATE matches SET status = 'COMPLETED' WHERE id = ?", [inn.match_id]);
+      }
+    }
+
     const ballFaced = extraType === 'WIDE' ? 0 : 1;
     await conn.query(
       `UPDATE player_career_stats
@@ -385,6 +508,7 @@ export async function recordBall({
     conn.release();
   }
 }
+
 export async function undoLastBall(inningsId) {
   const conn = await pool.getConnection();
   try {
@@ -410,37 +534,43 @@ export async function undoLastBall(inningsId) {
       `UPDATE innings
        SET total_runs = GREATEST(0, total_runs - ?),
            wickets = GREATEST(0, wickets - ?),
-           legal_balls = GREATEST(0, legal_balls - ?)
+           legal_balls = GREATEST(0, legal_balls - ?),
+           is_completed = FALSE
        WHERE id = ?`,
       [totalAdded, last.is_wicket ? 1 : 0, isLegal ? 1 : 0, inningsId]
     );
-    await conn.query(
-   `UPDATE player_career_stats
-    SET runs_scored = GREATEST(0, runs_scored - ?),
-        balls_faced = GREATEST(0, balls_faced - ?),
-        fours = GREATEST(0, fours - ?),
-        sixes = GREATEST(0, sixes - ?)
-    WHERE player_id = ?`,
-   [
-     last.runs_off_bat,
-     ballFaced,
-     last.runs_off_bat === 4 ? 1 : 0,
-     last.runs_off_bat === 6 ? 1 : 0,
-     last.striker_id
-   ]
- );
- await conn.query(
-   `UPDATE player_career_stats
-    SET balls_bowled = GREATEST(0, balls_bowled - ?),
-        runs_conceded = GREATEST(0, runs_conceded - ?),
-        wickets_taken = GREATEST(0, wickets_taken - ?)
-    WHERE player_id = ?`,
-   [isLegal ? 1 : 0, bowlerRuns, bowlerWicket, last.bowler_id]
- );
 
- await conn.commit();
- return inn.match_id;
- } catch (err) {
+    if (inn.innings_number >= 2) {
+      await conn.query("UPDATE matches SET status = 'LIVE' WHERE id = ?", [inn.match_id]);
+    }
+
+    await conn.query(
+      `UPDATE player_career_stats
+       SET runs_scored = GREATEST(0, runs_scored - ?),
+           balls_faced = GREATEST(0, balls_faced - ?),
+           fours = GREATEST(0, fours - ?),
+           sixes = GREATEST(0, sixes - ?)
+       WHERE player_id = ?`,
+      [
+        last.runs_off_bat,
+        ballFaced,
+        last.runs_off_bat === 4 ? 1 : 0,
+        last.runs_off_bat === 6 ? 1 : 0,
+        last.striker_id
+      ]
+    );
+    await conn.query(
+      `UPDATE player_career_stats
+       SET balls_bowled = GREATEST(0, balls_bowled - ?),
+           runs_conceded = GREATEST(0, runs_conceded - ?),
+           wickets_taken = GREATEST(0, wickets_taken - ?)
+       WHERE player_id = ?`,
+      [isLegal ? 1 : 0, bowlerRuns, bowlerWicket, last.bowler_id]
+    );
+
+    await conn.commit();
+    return inn.match_id;
+  } catch (err) {
     await conn.rollback();
     throw err;
   } finally {
