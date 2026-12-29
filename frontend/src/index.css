@@ -1,8 +1,22 @@
 :root {
   color-scheme: light;
   font-family: Inter, system-ui, -apple-system, sans-serif;
-  background: #f8f5ee;
-  color: #1f2922;
+
+  /* Intentional, high-contrast palette */
+  --bg: #f2efe9;           /* Warm stone canvas */
+  --surface: #ffffff;      /* Crisp white cards */
+  --border: #d5cfc2;       /* Clear subtle card/divider border */
+  --border-strong: #bdb5a5;
+  --text: #141816;         /* High-contrast ink */
+  --text-muted: #525b55;   /* Readable secondary text */
+
+  /* Single primary accent */
+  --accent: #1a4d2e;
+  --accent-hover: #133922;
+
+  /* Subtle semantic color (only for text/borders, not loud fills) */
+  --danger: #b83b30;
+  --danger-bg: #fdf2f1;
 }
 
 * {
@@ -11,14 +25,16 @@
 
 body {
   margin: 0;
-  background: #f8f5ee;
-  color: #1f2922;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 .app-shell {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 20px 16px 48px;
+  padding: 24px 16px 56px;
 }
 
 .topbar {
@@ -27,118 +43,132 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
 }
 
 .brand h1 {
   margin: 0;
   font-size: 1.5rem;
-  color: #1e5631;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 
 .brand p {
   margin: 2px 0 0;
-  color: #5c665f;
+  color: var(--text-muted);
   font-size: 0.9rem;
 }
 
+/* Badges: understated, border-led */
 .badge {
-  padding: 6px 12px;
+  padding: 5px 11px;
   border-radius: 999px;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+  background: var(--surface);
 }
 
 .badge.live {
-  background: #e6f2ea;
-  color: #1e5631;
-  border: 1px solid #2a6f43;
+  color: var(--accent);
+  border: 1px solid var(--accent);
 }
 
 .badge.off {
-  background: #fbf3e4;
-  color: #9a5b13;
-  border: 1px solid #d49b38;
+  color: #8a5a10;
+  border: 1px solid #c9973e;
 }
 
+/* Tabs */
 .tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 18px;
+  margin-bottom: 20px;
 }
 
+/* Form controls & neutral secondary buttons */
 button,
 input,
 select {
   font: inherit;
   border-radius: 8px;
-  border: 1px solid #d8d0c0;
-  background: #ffffff;
-  color: #1f2922;
-  padding: 8px 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  padding: 8px 14px;
 }
 
 input:focus,
 select:focus {
-  outline: 2px solid rgba(30, 86, 49, 0.22);
-  border-color: #1e5631;
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(26, 77, 46, 0.14);
 }
 
 button {
   cursor: pointer;
   font-weight: 600;
-  background: #f0ebe0;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  font-size: 0.9rem;
+  background: var(--surface);
+  border-color: var(--border-strong);
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 button:hover:not(:disabled) {
-  background: #e6dfd0;
-  border-color: #1e5631;
+  background: #f8f6f2;
+  border-color: var(--text);
 }
 
+/* ONE consistent primary accent */
 button.primary,
 .tabs button.active {
-  background: #1e5631;
+  background: var(--accent);
   color: #ffffff;
-  border-color: #1e5631;
+  border-color: var(--accent);
 }
 
 button.primary:hover:not(:disabled),
 .tabs button.active:hover:not(:disabled) {
-  background: #174426;
-  border-color: #174426;
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
+/* Danger: subtle border instead of loud solid fill */
 button.danger {
-  background: #a63429;
-  border-color: #87281f;
-  color: #ffffff;
+  background: var(--surface);
+  color: var(--danger);
+  border: 1px solid var(--danger);
 }
 
 button.danger:hover:not(:disabled) {
-  background: #87281f;
+  background: var(--danger-bg);
+  border-color: #922c23;
+  color: #922c23;
 }
 
 button:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
+/* Crisp cards with real separation from --bg */
 .card {
-  background: #ffffff;
-  border: 1px solid #e4ddd0;
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 16px;
+  padding: 18px;
   margin-bottom: 16px;
-  box-shadow: 0 2px 6px rgba(31, 41, 34, 0.04);
+  box-shadow: 0 1px 3px rgba(20, 24, 22, 0.06);
 }
 
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .row {
@@ -149,46 +179,48 @@ button:disabled {
 }
 
 .score-big {
-  font-size: 2.3rem;
+  font-size: 2.4rem;
   font-weight: 800;
+  letter-spacing: -0.02em;
   margin: 6px 0;
-  color: #1e5631;
+  color: var(--text);
 }
 
 .muted {
-  color: #5c665f;
+  color: var(--text-muted);
   font-size: 0.9rem;
 }
 
+/* Delivery pills: subtle borders over heavy fills */
 .pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .pill {
   min-width: 34px;
-  padding: 6px 9px;
+  padding: 5px 10px;
   border-radius: 999px;
   text-align: center;
   font-size: 0.82rem;
   font-weight: 700;
-  background: #f0ebe0;
-  border: 1px solid #d8d0c0;
-  color: #1f2922;
+  background: #f5f3ee;
+  border: 1px solid var(--border);
+  color: var(--text);
 }
 
 .pill.wicket {
-  background: #f9e6e4;
-  border-color: #a63429;
-  color: #87281f;
+  background: var(--danger-bg);
+  border-color: var(--danger);
+  color: var(--danger);
 }
 
 .pill.boundary {
-  background: #e6f2ea;
-  border-color: #1e5631;
-  color: #1e5631;
+  background: #eef5f0;
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 table {
@@ -200,11 +232,14 @@ table {
 th,
 td {
   text-align: left;
-  padding: 8px;
-  border-bottom: 1px solid #e4ddd0;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border);
 }
 
 th {
-  color: #5c665f;
+  color: var(--text-muted);
   font-weight: 600;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
