@@ -3,6 +3,7 @@ export default function ViewerBoard({ matchState, players = [] }) {
   const currentInnings = matchState?.currentInnings;
   const recentDeliveries = matchState?.recentDeliveries || [];
   const activeCrease = matchState?.activeCrease;
+  const meta = matchState?.inningsMeta;
 
   if (!match) {
     return (
@@ -17,10 +18,12 @@ export default function ViewerBoard({ matchState, players = [] }) {
   if (!currentInnings) {
     return (
       <div className="card">
-        <h3>{match.title}</h3>
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+          <h3 style={{ margin: 0 }}>{match.title}</h3>
+          <span className="status-chip upcoming">Upcoming</span>
+        </div>
         <p className="muted" style={{ margin: 0 }}>
-          Match is scheduled ({match.overs_limit} overs). Waiting for the scorer to start the 1st
-          innings.
+          {match.overs_limit} overs • Waiting for the scorer to start the 1st innings.
         </p>
       </div>
     );
@@ -42,12 +45,29 @@ export default function ViewerBoard({ matchState, players = [] }) {
     return p ? p.full_name : '—';
   };
 
+  // Current partnership computed from recent deliveries since the last wicket
+  let partnershipRuns = 0;
+  let partnershipBalls = 0;
+  for (const d of recentDeliveries) {
+    if (d.is_wicket) break;
+    partnershipRuns += Number(d.runs_off_bat || 0) + Number(d.extra_runs || 0);
+    if (d.extra_type !== 'WIDE' && d.extra_type !== 'NO_BALL') {
+      partnershipBalls += 1;
+    }
+  }
+
+  const bowlerId = activeCrease?.bowlerId;
+  const bowlerBalls = bowlerId ? Number(meta?.bowlerLegalBalls?.[Number(bowlerId)] || 0) : 0;
+  const bowlerOvers = `${Math.floor(bowlerBalls / 6)}.${bowlerBalls % 6}`;
+
   const lastSix = [...recentDeliveries].slice(0, 6).reverse();
 
   const formatBall = (d) => {
     if (d.is_wicket) return 'W';
     if (d.extra_type === 'WIDE') return `${Number(d.extra_runs || 1)}wd`;
-    if (d.extra_type === 'NO_BALL') return `${Number(d.runs_off_bat || 0) + Number(d.extra_runs || 1)}nb`;
+    if (d.extra_type === 'NO_BALL') {
+      return `${Number(d.runs_off_bat || 0) + Number(d.extra_runs || 1)}nb`;
+    }
     if (d.extra_type === 'BYE') return `${Number(d.extra_runs || 1)}b`;
     if (d.extra_type === 'LEG_BYE') return `${Number(d.extra_runs || 1)}lb`;
     return String(d.runs_off_bat ?? 0);
@@ -56,7 +76,8 @@ export default function ViewerBoard({ matchState, players = [] }) {
   const getBallClass = (d) => {
     if (d.is_wicket) return 'pill wicket';
     if (d.extra_type && d.extra_type !== 'NONE') return 'pill extra';
-    if (Number(d.runs_off_bat) === 4 || Number(d.runs_off_bat) === 6) return 'pill boundary';
+    if (Number(d.runs_off_bat) === 6) return 'pill six';
+    if (Number(d.runs_off_bat) === 4) return 'pill four';
     return 'pill';
   };
 
@@ -66,6 +87,7 @@ export default function ViewerBoard({ matchState, players = [] }) {
         <div>
           <div className="scoreboard-meta">
             {match.title} • Innings {currentInnings.innings_number} • {match.overs_limit} Overs
+            {meta?.isCompleted ? ' • Completed' : ' • Live'}
           </div>
           <p className="scoreboard-team">
             {currentInnings.batting_team_name || currentInnings.batting_short}
@@ -98,10 +120,12 @@ export default function ViewerBoard({ matchState, players = [] }) {
 
       <div className="scoreboard-body">
         {target != null && runsNeeded != null && (
-          <div className="muted" style={{ fontWeight: 600, color: 'var(--primary)' }}>
+          <div className="chase-banner">
             {runsNeeded === 0
               ? 'Target reached!'
-              : `Need ${runsNeeded} run(s) from ${remainingBalls} ball(s)`}
+              : `Need ${runsNeeded} run${runsNeeded === 1 ? '' : 's'} from ${remainingBalls} ball${
+                  remainingBalls === 1 ? '' : 's'
+                }`}
           </div>
         )}
 
@@ -118,22 +142,37 @@ export default function ViewerBoard({ matchState, players = [] }) {
             <div className="crease-box">
               <div className="crease-role">Bowler</div>
               <div className="crease-name">{findName(activeCrease.bowlerId)}</div>
+              {bowlerId && (
+                <div className="crease-sub">
+                  {bowlerOvers} ov bowled
+                  {meta?.maxOversPerBowler ? ` (max ${meta.maxOversPerBowler})` : ''}
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        <div>
-          <div className="crease-role">Recent Balls</div>
-          <div className="pills">
-            {lastSix.length === 0 ? (
-              <span className="muted">No deliveries bowled yet.</span>
-            ) : (
-              lastSix.map((d) => (
-                <span key={d.id} className={getBallClass(d)}>
-                  {formatBall(d)}
-                </span>
-              ))
-            )}
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-end' }}>
+          <div>
+            <div className="crease-role">Last 6 Balls</div>
+            <div className="pills">
+              {lastSix.length === 0 ? (
+                <span className="muted">No deliveries bowled yet.</span>
+              ) : (
+                lastSix.map((d) => (
+                  <span key={d.id} className={getBallClass(d)}>
+                    {formatBall(d)}
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div style={{ textAlign: 'right' }}>
+            <div className="crease-role">Current Partnership</div>
+            <div className="crease-name" style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {partnershipRuns} ({partnershipBalls}b)
+            </div>
           </div>
         </div>
       </div>
