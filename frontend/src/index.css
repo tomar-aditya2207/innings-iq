@@ -1,8 +1,8 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family: Inter, system-ui, -apple-system, sans-serif;
-  background: #0b1220;
-  color: #e5edf7;
+  background: #f8f5ee;
+  color: #1f2922;
 }
 
 * {
@@ -11,7 +11,8 @@
 
 body {
   margin: 0;
-  background: #0b1220;
+  background: #f8f5ee;
+  color: #1f2922;
 }
 
 .app-shell {
@@ -32,11 +33,12 @@ body {
 .brand h1 {
   margin: 0;
   font-size: 1.5rem;
+  color: #1e5631;
 }
 
 .brand p {
   margin: 2px 0 0;
-  color: #93a4bd;
+  color: #5c665f;
   font-size: 0.9rem;
 }
 
@@ -49,15 +51,15 @@ body {
 }
 
 .badge.live {
-  background: #0f3d2e;
-  color: #34d399;
-  border: 1px solid #10b981;
+  background: #e6f2ea;
+  color: #1e5631;
+  border: 1px solid #2a6f43;
 }
 
 .badge.off {
-  background: #3b2416;
-  color: #fbbf24;
-  border: 1px solid #f59e0b;
+  background: #fbf3e4;
+  color: #9a5b13;
+  border: 1px solid #d49b38;
 }
 
 .tabs {
@@ -72,40 +74,65 @@ input,
 select {
   font: inherit;
   border-radius: 8px;
-  border: 1px solid #2b3a55;
-  background: #131f35;
-  color: #e5edf7;
+  border: 1px solid #d8d0c0;
+  background: #ffffff;
+  color: #1f2922;
   padding: 8px 12px;
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid rgba(30, 86, 49, 0.22);
+  border-color: #1e5631;
 }
 
 button {
   cursor: pointer;
   font-weight: 600;
+  background: #f0ebe0;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-button:hover {
-  border-color: #38bdf8;
+button:hover:not(:disabled) {
+  background: #e6dfd0;
+  border-color: #1e5631;
 }
 
 button.primary,
 .tabs button.active {
-  background: #0ea5e9;
-  color: #061322;
-  border-color: #38bdf8;
+  background: #1e5631;
+  color: #ffffff;
+  border-color: #1e5631;
+}
+
+button.primary:hover:not(:disabled),
+.tabs button.active:hover:not(:disabled) {
+  background: #174426;
+  border-color: #174426;
 }
 
 button.danger {
-  background: #7f1d1d;
-  border-color: #ef4444;
-  color: #fecaca;
+  background: #a63429;
+  border-color: #87281f;
+  color: #ffffff;
+}
+
+button.danger:hover:not(:disabled) {
+  background: #87281f;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .card {
-  background: #111b2e;
-  border: 1px solid #22304a;
+  background: #ffffff;
+  border: 1px solid #e4ddd0;
   border-radius: 12px;
   padding: 16px;
   margin-bottom: 16px;
+  box-shadow: 0 2px 6px rgba(31, 41, 34, 0.04);
 }
 
 .grid-2 {
@@ -125,10 +152,11 @@ button.danger {
   font-size: 2.3rem;
   font-weight: 800;
   margin: 6px 0;
+  color: #1e5631;
 }
 
 .muted {
-  color: #93a4bd;
+  color: #5c665f;
   font-size: 0.9rem;
 }
 
@@ -146,18 +174,21 @@ button.danger {
   text-align: center;
   font-size: 0.82rem;
   font-weight: 700;
-  background: #1c2c47;
-  border: 1px solid #334a70;
+  background: #f0ebe0;
+  border: 1px solid #d8d0c0;
+  color: #1f2922;
 }
 
 .pill.wicket {
-  background: #7f1d1d;
-  border-color: #ef4444;
+  background: #f9e6e4;
+  border-color: #a63429;
+  color: #87281f;
 }
 
 .pill.boundary {
-  background: #0f3d2e;
-  border-color: #10b981;
+  background: #e6f2ea;
+  border-color: #1e5631;
+  color: #1e5631;
 }
 
 table {
@@ -170,9 +201,10 @@ th,
 td {
   text-align: left;
   padding: 8px;
-  border-bottom: 1px solid #22304a;
+  border-bottom: 1px solid #e4ddd0;
 }
 
 th {
-  color: #93a4bd;
+  color: #5c665f;
+  font-weight: 600;
 }
