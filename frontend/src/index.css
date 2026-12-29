@@ -3,32 +3,32 @@
 :root {
   color-scheme: light;
 
-  /* Core Brand & Surface System */
-  --bg: #f7f6f0;            /* Warm off-white canvas */
-  --surface: #ffffff;       /* Clean white cards */
-  --surface-subtle: #f1efe7;/* Tinted secondary surface */
-  --border: #e1dfd6;        /* Crisp subtle border */
-  --border-strong: #c9c5b8; /* Interactive/control border */
+  /* Richer Warm Canvas & Brand System */
+  --bg: #ede9de;            /* Deeper warm stone/cream so white cards pop */
+  --surface: #ffffff;       /* Crisp white cards */
+  --surface-subtle: #f5f2ea;/* Warm inner tint */
+  --border: #d5cfc0;        /* Clearer border definition */
+  --border-strong: #bbb3a0;
 
   /* Typography */
-  --text: #202923;          /* Dark charcoal primary text */
-  --text-muted: #747b75;    /* Muted grey secondary text */
+  --text: #1c241f;          /* Deep charcoal */
+  --text-muted: #5d6660;    /* Readable slate-olive */
 
-  /* Single Primary Accent */
+  /* Signature Cricket Green */
   --primary: #145c3d;       /* Deep forest green */
-  --primary-hover: #0f482f;
-  --primary-soft: #eaf3ee;  /* Tinted green highlight */
+  --primary-dark: #0e422b;  /* Darker green for hover/depth */
+  --primary-soft: #e3f0e9;  /* Soft green tint */
 
-  /* Semantic Status (used sparingly) */
-  --danger: #b42318;        /* Wickets, errors, destructive */
+  /* Semantic Status */
+  --danger: #b42318;
   --danger-bg: #fef3f2;
   --danger-border: #fecdca;
 
-  --amber: #b54708;         /* Warnings & pending */
+  --amber: #b54708;
   --amber-bg: #fffaeb;
   --amber-border: #fedf89;
 
-  /* Geometry & Motion */
+  /* Geometry */
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 10px;
@@ -57,39 +57,60 @@ h1, h2, h3, h4 {
   margin-top: 0;
 }
 
-h1 { font-size: 1.45rem; font-weight: 800; }
+h1 { font-size: 1.5rem; font-weight: 800; }
 h2 { font-size: 1.25rem; font-weight: 700; }
-h3 { font-size: 1.05rem; font-weight: 700; margin-bottom: 10px; }
-h4 { font-size: 0.9rem;  font-weight: 700; margin-bottom: 8px; }
+h3 { font-size: 1.05rem; font-weight: 700; margin-bottom: 12px; }
+h4 { font-size: 0.9rem; font-weight: 700; margin-bottom: 8px; }
 
-/* App Shell & Header */
+/* App Shell */
 .app-shell {
   max-width: 1120px;
   margin: 0 auto;
   padding: 20px 16px 56px;
 }
 
+/* Deep Forest Green Brand Header */
 .topbar {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  padding-bottom: 16px;
+  background: var(--primary);
+  color: #ffffff;
+  padding: 16px 22px;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  border: 1px solid var(--primary-dark);
+  border-bottom: none;
   margin-bottom: 0;
-  border-bottom: 1px solid var(--border);
 }
 
 .brand h1 {
   margin: 0;
   line-height: 1.2;
+  color: #ffffff;
 }
 
 .brand p {
   margin: 2px 0 0;
-  color: var(--text-muted);
+  color: rgba(255, 255, 255, 0.8);
   font-size: 0.84rem;
   font-weight: 500;
+}
+
+/* Buttons inside the dark green topbar */
+.topbar button {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #ffffff;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+}
+
+.topbar button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: #ffffff;
 }
 
 /* Status Badges */
@@ -97,8 +118,8 @@ h4 { font-size: 0.9rem;  font-weight: 700; margin-bottom: 8px; }
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: var(--radius-sm);
   font-size: 0.72rem;
   font-weight: 700;
@@ -107,9 +128,9 @@ h4 { font-size: 0.9rem;  font-weight: 700; margin-bottom: 8px; }
 }
 
 .badge.live {
-  background: var(--primary-soft);
-  color: var(--primary);
-  border: 1px solid rgba(20, 92, 61, 0.28);
+  background: rgba(255, 255, 255, 0.16);
+  color: #d1fae5;
+  border: 1px solid rgba(167, 243, 208, 0.5);
 }
 
 .badge.off {
@@ -118,22 +139,26 @@ h4 { font-size: 0.9rem;  font-weight: 700; margin-bottom: 8px; }
   border: 1px solid var(--amber-border);
 }
 
-/* Navigation Tabs — crisp underline style, not oversized pills */
+/* Connected White Tab Strip under the Green Header */
 .tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-top: none;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 0 14px;
   margin-bottom: 20px;
-  border-bottom: 1px solid var(--border);
-  padding-top: 6px;
+  box-shadow: 0 2px 4px rgba(28, 36, 31, 0.05);
 }
 
 .tabs button {
-  height: 38px;
+  height: 44px;
   padding: 0 14px;
   background: transparent;
   border: none;
-  border-bottom: 2px solid transparent;
+  border-bottom: 3px solid transparent;
   border-radius: 0;
   color: var(--text-muted);
   font-weight: 600;
@@ -156,8 +181,8 @@ h4 { font-size: 0.9rem;  font-weight: 700; margin-bottom: 8px; }
 
 .tabs button.active:hover:not(:disabled) {
   background: transparent;
-  color: var(--primary-hover);
-  border-bottom-color: var(--primary-hover);
+  color: var(--primary-dark);
+  border-bottom-color: var(--primary-dark);
 }
 
 /* Standardized Controls & Form Elements */
@@ -176,7 +201,7 @@ select {
 }
 
 input::placeholder {
-  color: #9aa09a;
+  color: #8f968f;
 }
 
 input:focus,
@@ -184,10 +209,9 @@ select:focus,
 button:focus-visible {
   outline: none;
   border-color: var(--primary);
-  box-shadow: 0 0 0 3px rgba(20, 92, 61, 0.14);
+  box-shadow: 0 0 0 3px rgba(20, 92, 61, 0.16);
 }
 
-/* Form Labels */
 label {
   display: flex;
   flex-direction: column;
@@ -207,14 +231,14 @@ button {
   font-weight: 600;
   white-space: nowrap;
   padding: 0 14px;
-  background: var(--surface);
+  background: var(--surface-subtle);
   border-color: var(--border-strong);
   color: var(--text);
 }
 
 button:hover:not(:disabled) {
-  background: var(--surface-subtle);
-  border-color: #aeb5af;
+  background: #e7e2d5;
+  border-color: #9e9684;
 }
 
 button:active:not(:disabled) {
@@ -228,8 +252,8 @@ button.primary {
 }
 
 button.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  border-color: var(--primary-hover);
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
 }
 
 button.danger {
@@ -248,21 +272,31 @@ button:disabled {
   cursor: not-allowed;
 }
 
-/* Cards & Section Containers */
+/* Cards with stronger contrast against --bg */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
+  border-top: 3px solid var(--primary);
   border-radius: var(--radius-lg);
   padding: 18px 20px;
-  margin-bottom: 16px;
-  box-shadow: 0 1px 2px rgba(32, 41, 35, 0.04);
+  margin-bottom: 18px;
+  box-shadow: 0 2px 6px rgba(28, 36, 31, 0.06);
 }
 
-.section-subtle {
+/* Inner nested boxes (like individual match rows & team sections) */
+.card .card {
   background: var(--surface-subtle);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-top: 1px solid var(--border);
   border-radius: var(--radius-md);
+  box-shadow: none;
   padding: 14px 16px;
+  margin-bottom: 12px;
+}
+
+.card .card:last-child {
+  margin-bottom: 0;
 }
 
 .grid-2 {
@@ -283,22 +317,20 @@ button:disabled {
   font-size: 0.85rem;
 }
 
-/* =========================================================
-   LIVE CRICKET SCOREBOARD — VISUAL HIGHLIGHT
-   ========================================================= */
+/* Live Cricket Scoreboard */
 .scoreboard {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
-  margin-bottom: 16px;
-  box-shadow: 0 2px 6px rgba(32, 41, 35, 0.05);
+  margin-bottom: 18px;
+  box-shadow: 0 3px 8px rgba(28, 36, 31, 0.08);
 }
 
 .scoreboard-header {
   background: var(--primary);
   color: #ffffff;
-  padding: 18px 20px;
+  padding: 20px 22px;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -325,7 +357,7 @@ button:disabled {
 
 .score-big {
   font-family: 'Manrope', sans-serif;
-  font-size: 2.5rem;
+  font-size: 2.6rem;
   font-weight: 800;
   line-height: 1.05;
   margin: 4px 0 0;
@@ -370,7 +402,7 @@ button:disabled {
 }
 
 .scoreboard-body {
-  padding: 16px 20px;
+  padding: 16px 22px;
   display: grid;
   gap: 14px;
 }
@@ -382,14 +414,16 @@ button:disabled {
 }
 
 .crease-box {
-  background: var(--bg);
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px 14px;
 }
 
 .crease-box.striker {
-  border-left: 3px solid var(--primary);
+  background: var(--primary-soft);
+  border-color: rgba(20, 92, 61, 0.35);
+  border-left: 4px solid var(--primary);
 }
 
 .crease-role {
@@ -470,18 +504,17 @@ th {
   font-size: 0.74rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  background: var(--bg);
+  background: var(--surface-subtle);
 }
 
 tbody tr:hover {
-  background: #faf9f5;
+  background: #f9f7f2;
 }
 
 tbody tr:last-child td {
   border-bottom: none;
 }
 
-/* Responsive Adjustments */
 @media (max-width: 640px) {
   .scoreboard-header {
     align-items: flex-start;
@@ -490,7 +523,10 @@ tbody tr:last-child td {
     text-align: left;
   }
   .score-big {
-    font-size: 2rem;
+    font-size: 2.1rem;
+  }
+  .topbar {
+    padding: 14px 16px;
   }
   .card {
     padding: 14px;
