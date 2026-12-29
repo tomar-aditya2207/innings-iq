@@ -1,22 +1,39 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Manrope:wght@600;700;800&display=swap');
+
 :root {
   color-scheme: light;
-  font-family: Inter, system-ui, -apple-system, sans-serif;
 
-  /* Intentional, high-contrast palette */
-  --bg: #f2efe9;           /* Warm stone canvas */
-  --surface: #ffffff;      /* Crisp white cards */
-  --border: #d5cfc2;       /* Clear subtle card/divider border */
-  --border-strong: #bdb5a5;
-  --text: #141816;         /* High-contrast ink */
-  --text-muted: #525b55;   /* Readable secondary text */
+  /* Core Brand & Surface System */
+  --bg: #f7f6f0;            /* Warm off-white canvas */
+  --surface: #ffffff;       /* Clean white cards */
+  --surface-subtle: #f1efe7;/* Tinted secondary surface */
+  --border: #e1dfd6;        /* Crisp subtle border */
+  --border-strong: #c9c5b8; /* Interactive/control border */
 
-  /* Single primary accent */
-  --accent: #1a4d2e;
-  --accent-hover: #133922;
+  /* Typography */
+  --text: #202923;          /* Dark charcoal primary text */
+  --text-muted: #747b75;    /* Muted grey secondary text */
 
-  /* Subtle semantic color (only for text/borders, not loud fills) */
-  --danger: #b83b30;
-  --danger-bg: #fdf2f1;
+  /* Single Primary Accent */
+  --primary: #145c3d;       /* Deep forest green */
+  --primary-hover: #0f482f;
+  --primary-soft: #eaf3ee;  /* Tinted green highlight */
+
+  /* Semantic Status (used sparingly) */
+  --danger: #b42318;        /* Wickets, errors, destructive */
+  --danger-bg: #fef3f2;
+  --danger-border: #fecdca;
+
+  --amber: #b54708;         /* Warnings & pending */
+  --amber-bg: #fffaeb;
+  --amber-border: #fedf89;
+
+  /* Geometry & Motion */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --control-height: 38px;
+  --transition: 0.14s ease;
 }
 
 * {
@@ -25,16 +42,31 @@
 
 body {
   margin: 0;
-  background: var(--bg);
+  background-color: var(--bg);
   color: var(--text);
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
+h1, h2, h3, h4 {
+  font-family: 'Manrope', 'Inter', system-ui, sans-serif;
+  color: var(--text);
+  letter-spacing: -0.02em;
+  margin-top: 0;
+}
+
+h1 { font-size: 1.45rem; font-weight: 800; }
+h2 { font-size: 1.25rem; font-weight: 700; }
+h3 { font-size: 1.05rem; font-weight: 700; margin-bottom: 10px; }
+h4 { font-size: 0.9rem;  font-weight: 700; margin-bottom: 8px; }
+
+/* App Shell & Header */
 .app-shell {
-  max-width: 1080px;
+  max-width: 1120px;
   margin: 0 auto;
-  padding: 24px 16px 56px;
+  padding: 20px 16px 56px;
 }
 
 .topbar {
@@ -43,172 +75,366 @@ body {
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  margin-bottom: 20px;
   padding-bottom: 16px;
+  margin-bottom: 0;
   border-bottom: 1px solid var(--border);
 }
 
 .brand h1 {
   margin: 0;
-  font-size: 1.5rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--text);
+  line-height: 1.2;
 }
 
 .brand p {
   margin: 2px 0 0;
   color: var(--text-muted);
-  font-size: 0.9rem;
+  font-size: 0.84rem;
+  font-weight: 500;
 }
 
-/* Badges: understated, border-led */
+/* Status Badges */
 .badge {
-  padding: 5px 11px;
-  border-radius: 999px;
-  font-size: 0.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  background: var(--surface);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .badge.live {
-  color: var(--accent);
-  border: 1px solid var(--accent);
+  background: var(--primary-soft);
+  color: var(--primary);
+  border: 1px solid rgba(20, 92, 61, 0.28);
 }
 
 .badge.off {
-  color: #8a5a10;
-  border: 1px solid #c9973e;
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px solid var(--amber-border);
 }
 
-/* Tabs */
+/* Navigation Tabs — crisp underline style, not oversized pills */
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px;
   margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+  padding-top: 6px;
 }
 
-/* Form controls & neutral secondary buttons */
+.tabs button {
+  height: 38px;
+  padding: 0 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 0.88rem;
+  margin-bottom: -1px;
+}
+
+.tabs button:hover:not(:disabled) {
+  background: transparent;
+  color: var(--text);
+  border-bottom-color: var(--border-strong);
+}
+
+.tabs button.active {
+  background: transparent;
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+  font-weight: 700;
+}
+
+.tabs button.active:hover:not(:disabled) {
+  background: transparent;
+  color: var(--primary-hover);
+  border-bottom-color: var(--primary-hover);
+}
+
+/* Standardized Controls & Form Elements */
 button,
 input,
 select {
-  font: inherit;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  font-family: inherit;
+  font-size: 0.875rem;
+  height: var(--control-height);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text);
-  padding: 8px 14px;
+  padding: 0 12px;
+  transition: background var(--transition), border-color var(--transition), box-shadow var(--transition), color var(--transition);
+}
+
+input::placeholder {
+  color: #9aa09a;
 }
 
 input:focus,
-select:focus {
+select:focus,
+button:focus-visible {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(26, 77, 46, 0.14);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(20, 92, 61, 0.14);
 }
 
+/* Form Labels */
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Buttons */
 button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   font-weight: 600;
-  font-size: 0.9rem;
+  white-space: nowrap;
+  padding: 0 14px;
   background: var(--surface);
   border-color: var(--border-strong);
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  color: var(--text);
 }
 
 button:hover:not(:disabled) {
-  background: #f8f6f2;
-  border-color: var(--text);
+  background: var(--surface-subtle);
+  border-color: #aeb5af;
 }
 
-/* ONE consistent primary accent */
-button.primary,
-.tabs button.active {
-  background: var(--accent);
+button:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+button.primary {
+  background: var(--primary);
   color: #ffffff;
-  border-color: var(--accent);
+  border-color: var(--primary);
 }
 
-button.primary:hover:not(:disabled),
-.tabs button.active:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+button.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
 }
 
-/* Danger: subtle border instead of loud solid fill */
 button.danger {
   background: var(--surface);
   color: var(--danger);
-  border: 1px solid var(--danger);
+  border-color: var(--danger-border);
 }
 
 button.danger:hover:not(:disabled) {
   background: var(--danger-bg);
-  border-color: #922c23;
-  color: #922c23;
+  border-color: var(--danger);
 }
 
 button:disabled {
-  opacity: 0.45;
+  opacity: 0.48;
   cursor: not-allowed;
 }
 
-/* Crisp cards with real separation from --bg */
+/* Cards & Section Containers */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px;
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
   margin-bottom: 16px;
-  box-shadow: 0 1px 3px rgba(20, 24, 22, 0.06);
+  box-shadow: 0 1px 2px rgba(32, 41, 35, 0.04);
+}
+
+.section-subtle {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
 }
 
 .grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
   gap: 16px;
 }
 
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   align-items: center;
-}
-
-.score-big {
-  font-size: 2.4rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  margin: 6px 0;
-  color: var(--text);
 }
 
 .muted {
   color: var(--text-muted);
-  font-size: 0.9rem;
+  font-size: 0.85rem;
 }
 
-/* Delivery pills: subtle borders over heavy fills */
+/* =========================================================
+   LIVE CRICKET SCOREBOARD — VISUAL HIGHLIGHT
+   ========================================================= */
+.scoreboard {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin-bottom: 16px;
+  box-shadow: 0 2px 6px rgba(32, 41, 35, 0.05);
+}
+
+.scoreboard-header {
+  background: var(--primary);
+  color: #ffffff;
+  padding: 18px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 14px;
+}
+
+.scoreboard-meta {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.82);
+  margin-bottom: 4px;
+}
+
+.scoreboard-team {
+  font-family: 'Manrope', sans-serif;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0;
+}
+
+.score-big {
+  font-family: 'Manrope', sans-serif;
+  font-size: 2.5rem;
+  font-weight: 800;
+  line-height: 1.05;
+  margin: 4px 0 0;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-overs {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  margin-left: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.scoreboard-rates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  text-align: right;
+}
+
+.rate-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.rate-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.rate-value {
+  font-family: 'Manrope', sans-serif;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.scoreboard-body {
+  padding: 16px 20px;
+  display: grid;
+  gap: 14px;
+}
+
+.crease-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.crease-box {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+}
+
+.crease-box.striker {
+  border-left: 3px solid var(--primary);
+}
+
+.crease-role {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.crease-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+/* Ball-by-Ball Timeline */
 .pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
+  gap: 7px;
+  margin-top: 8px;
 }
 
 .pill {
   min-width: 34px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  text-align: center;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 0.82rem;
   font-weight: 700;
-  background: #f5f3ee;
+  background: var(--surface-subtle);
   border: 1px solid var(--border);
   color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.pill.boundary {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .pill.wicket {
@@ -217,16 +443,17 @@ button:disabled {
   color: var(--danger);
 }
 
-.pill.boundary {
-  background: #eef5f0;
-  border-color: var(--accent);
-  color: var(--accent);
+.pill.extra {
+  background: var(--amber-bg);
+  border-color: var(--amber-border);
+  color: var(--amber);
 }
 
+/* Data Tables */
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 th,
@@ -234,12 +461,38 @@ td {
   text-align: left;
   padding: 10px 8px;
   border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
 }
 
 th {
   color: var(--text-muted);
-  font-weight: 600;
-  font-size: 0.82rem;
+  font-weight: 700;
+  font-size: 0.74rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
+  background: var(--bg);
+}
+
+tbody tr:hover {
+  background: #faf9f5;
+}
+
+tbody tr:last-child td {
+  border-bottom: none;
+}
+
+/* Responsive Adjustments */
+@media (max-width: 640px) {
+  .scoreboard-header {
+    align-items: flex-start;
+  }
+  .scoreboard-rates {
+    text-align: left;
+  }
+  .score-big {
+    font-size: 2rem;
+  }
+  .card {
+    padding: 14px;
+  }
 }
