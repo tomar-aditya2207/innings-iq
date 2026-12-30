@@ -731,21 +731,53 @@ tbody tr:last-child td {
    CLEAN, CLASSY AUTH / PASSWORD SCREEN
    ========================================================= */
 .auth-shell {
+  position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   padding: 24px 8vw;
+  overflow: hidden;
   background-color: #141c17;
+}
+
+/* Blurred full-bleed stadium colors filling the entire screen */
+.auth-shell::before {
+  content: '';
+  position: absolute;
+  inset: -24px;
+  background-image: url('/KING.jpg');
+  background-size: cover;
+  background-position: center;
+  filter: blur(28px) brightness(0.42) saturate(1.15);
+  z-index: 0;
+}
+
+/* Sharp, full-height portrait flush to the left with a soft right fade */
+.auth-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background-image:
-    linear-gradient(to right, rgba(14, 28, 20, 0.08) 0%, rgba(14, 28, 20, 0.45) 55%, rgba(14, 28, 20, 0.85) 100%),
+    linear-gradient(
+      to right,
+      transparent 0%,
+      transparent 28%,
+      rgba(16, 24, 19, 0.72) 48%,
+      transparent 65%
+    ),
     url('/KING.jpg');
-  background-size: auto 100%;
-  background-position: 15% center;
+  background-size: auto 100%, auto 100%;
+  background-position: left center, left center;
   background-repeat: no-repeat;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 32%, transparent 52%);
+  mask-image: linear-gradient(to right, #000 0%, #000 32%, transparent 52%);
+  z-index: 0;
 }
 
 .auth-card {
+  position: relative;
+  z-index: 1;
   width: 100%;
   max-width: 400px;
   background: rgba(255, 255, 255, 0.94);
@@ -754,7 +786,7 @@ tbody tr:last-child td {
   border: 1px solid rgba(255, 255, 255, 0.45);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.4);
   animation: panelIn 0.25s ease;
 }
 
@@ -762,8 +794,13 @@ tbody tr:last-child td {
   .auth-shell {
     justify-content: center;
     padding: 24px 16px;
+  }
+  .auth-shell::after {
     background-size: cover;
     background-position: center 55%;
+    -webkit-mask-image: none;
+    mask-image: none;
+    opacity: 0.45;
   }
 }
 
