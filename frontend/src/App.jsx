@@ -153,49 +153,53 @@ export default function App() {
   if (!siteUnlocked) {
     return (
       <div className="auth-shell">
-        <div className="auth-stage">
-          <div className="auth-brand-panel">
-            <img
-              src="/Logo_InningsIQ.png"
-              alt="Innings IQ — Cricket Analytics"
-              className="auth-hero-logo"
-            />
-          </div>
+        <div className="auth-photo-pane" aria-hidden="true" />
 
-          <div className="auth-card">
-            <div className="auth-header">
-              <div className="auth-crest" />
-              <h1>Innings IQ</h1>
-              <p>Live Cricket Scoring &amp; Career Analytics</p>
+        <div className="auth-right-pane">
+          <div className="auth-stage">
+            <div className="auth-brand-panel">
+              <img
+                src="/Logo_InningsIQ.png"
+                alt="Innings IQ — Cricket Analytics"
+                className="auth-hero-logo"
+              />
             </div>
-            <form className="auth-body" onSubmit={handleSiteLogin}>
-              <label>
-                Access Password
-                <div className="pw-field">
-                  <input
-                    type={showPw ? 'text' : 'password'}
-                    placeholder="Enter site password"
-                    value={sitePwInput}
-                    onChange={(e) => setSitePwInput(e.target.value)}
-                    autoComplete="current-password"
-                    required
-                  />
-                  <button
-                    type="button"
-                    className="pw-toggle"
-                    onClick={() => setShowPw((v) => !v)}
-                    aria-label={showPw ? 'Hide password' : 'Show password'}
-                  >
-                    {showPw ? 'Hide' : 'Show'}
-                  </button>
-                </div>
-              </label>
-              {sitePwError && <p className="auth-error">{sitePwError}</p>}
-              <button type="submit" className="primary auth-submit" disabled={pwBusy}>
-                {pwBusy ? 'Verifying...' : 'Sign In to Innings IQ'}
-              </button>
-            </form>
-            <div className="auth-footer">Protected workspace • Made by adt&amp;co.</div>
+
+            <div className="auth-card">
+              <div className="auth-header">
+                <div className="auth-crest" />
+                <h1>Innings IQ</h1>
+                <p>Live Cricket Scoring &amp; Career Analytics</p>
+              </div>
+              <form className="auth-body" onSubmit={handleSiteLogin}>
+                <label>
+                  Access Password
+                  <div className="pw-field">
+                    <input
+                      type={showPw ? 'text' : 'password'}
+                      placeholder="Enter site password"
+                      value={sitePwInput}
+                      onChange={(e) => setSitePwInput(e.target.value)}
+                      autoComplete="current-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="pw-toggle"
+                      onClick={() => setShowPw((v) => !v)}
+                      aria-label={showPw ? 'Hide password' : 'Show password'}
+                    >
+                      {showPw ? 'Hide' : 'Show'}
+                    </button>
+                  </div>
+                </label>
+                {sitePwError && <p className="auth-error">{sitePwError}</p>}
+                <button type="submit" className="primary auth-submit" disabled={pwBusy}>
+                  {pwBusy ? 'Verifying...' : 'Sign In to Innings IQ'}
+                </button>
+              </form>
+              <div className="auth-footer">Protected workspace • Made by adt&amp;co.</div>
+            </div>
           </div>
         </div>
       </div>
