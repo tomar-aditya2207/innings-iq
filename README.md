@@ -16,6 +16,12 @@
 
 As a cricket fan, I wanted more than just a college project—I built **Innings IQ** as a practical scoring tool to use during actual matches with friends, keeping stats, rules, and live scores in one place.
 
+<img width="1366" height="768" alt="Screenshot (152)" src="https://github.com/user-attachments/assets/f5101516-bcd3-4ec4-b91d-8b7e52067f3f" />
+<img width="1366" height="768" alt="Screenshot (153)" src="https://github.com/user-attachments/assets/9b60c1c3-2f77-4c98-9842-96b138f1714a" />
+<img width="1366" height="768" alt="Screenshot (154)" src="https://github.com/user-attachments/assets/bf949a54-b727-48db-afcb-ab51ae4a784d" />
+<img width="1366" height="768" alt="Screenshot (155)" src="https://github.com/user-attachments/assets/6cefb467-a794-4f4d-9398-1a332b7d212c" />
+<img width="1366" height="768" alt="Screenshot (156)" src="https://github.com/user-attachments/assets/4b8be0cc-0510-4396-abb7-93fb327fee54" />
+
 ### Key Features
 * **Custom Match Creation:** Set up two-team matches with synchronized player rosters and selectable match overs.
 * **Real-Time Scoring Engine:** Automatic strike rotation on singles, triples, and completed overs.
