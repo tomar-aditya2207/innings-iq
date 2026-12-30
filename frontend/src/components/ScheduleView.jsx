@@ -14,7 +14,15 @@ function resizeNames(prev, count) {
   return next;
 }
 
-export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpenScorer }) {
+export default function ScheduleView({
+  bootstrap,
+  onRefresh,
+  onOpenViewer,
+  onOpenScorecard,
+  onOpenScorer
+}) {
+  const [showCreateForm, setShowCreateForm] = useState(false);
+
   const [teamAName, setTeamAName] = useState('');
   const [teamACount, setTeamACount] = useState(5);
   const [teamAPlayers, setTeamAPlayers] = useState(Array(5).fill(''));
@@ -100,6 +108,7 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
       setTeamBName('');
       setTeamBPlayers(Array(teamBCount).fill(''));
       setTitle('');
+      setShowCreateForm(false);
       setNotice('Match created! Only you (this browser or private scorer link) can score or terminate it.');
 
       await onRefresh();
@@ -150,8 +159,26 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div className="card">
-        <h3>Matches</h3>
-        {matches.length === 0 && <p className="muted">No matches scheduled yet. Create one below.</p>}
+        <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+          <h3 style={{ margin: 0 }}>Matches</h3>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              setError('');
+              setShowCreateForm((prev) => !prev);
+            }}
+          >
+            {showCreateForm ? 'Close Form' : '+ Create New Match'}
+          </button>
+        </div>
+
+        {matches.length === 0 && (
+          <p className="muted">
+            No matches scheduled yet. Click <strong>+ Create New Match</strong> to start one.
+          </p>
+        )}
+
         <div style={{ display: 'grid', gap: 10 }}>
           {matches.map((m) => {
             const hasToken = hasCreatorToken(m.id);
@@ -171,7 +198,7 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
                   <div style={{ fontWeight: 600 }}>
                     {m.title}{' '}
                     <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
-                      • {isCreator ? 'You are Scorer' : 'Viewer (Read-Only)'}
+                      — {isCreator ? 'You are Scorer' : 'Viewer (Read-Only)'}
                     </span>
                   </div>
                   <div className="muted" style={{ fontSize: 13 }}>
@@ -179,9 +206,15 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
                     {m.ground_name ? ` • ${m.ground_name}` : ''} ({m.status})
                   </div>
                 </div>
-                <div className="row" style={{ gap: 8 }}>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <button type="button" onClick={() => onOpenViewer(m.id)}>
                     Watch Live Score
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenScorecard || onOpenViewer)(m.id)}
+                  >
+                    Scorecard
                   </button>
                   <button type="button" onClick={() => handleCopyViewerLink(m.id)}>
                     Copy Viewer Link
@@ -206,138 +239,148 @@ export default function ScheduleView({ bootstrap, onRefresh, onOpenViewer, onOpe
             );
           })}
         </div>
+
+        {notice && !showCreateForm && <p style={{ color: '#4ade80', margin: '12px 0 0' }}>{notice}</p>}
+        {error && !showCreateForm && <p style={{ color: '#f87171', margin: '12px 0 0' }}>{error}</p>}
       </div>
 
-      <form className="card" onSubmit={handleCreateMatch}>
-        <h3>Create New Match</h3>
-
-        {/* Step 1: Team 1 Name, Player Count, and Synchronized Player Names */}
-        <div
-          style={{
-            padding: 12,
-            border: '1px solid rgba(148,163,184,0.2)',
-            borderRadius: 10,
-            marginBottom: 14
-          }}
-        >
-          <div className="row" style={{ marginBottom: 10 }}>
-            <input
-              placeholder="Team 1 Name (e.g. CSE Strikers)"
-              value={teamAName}
-              onChange={(e) => setTeamAName(e.target.value)}
-              style={{ flex: 1, minWidth: 200 }}
-            />
-            <label className="muted" style={{ fontSize: 13 }}>
-              Players:
-            </label>
-            <select value={teamACount} onChange={(e) => handleTeamACountChange(e.target.value)}>
-              {Array.from({ length: 14 }, (_, i) => i + 2).map((n) => (
-                <option key={n} value={n}>
-                  {n} players
-                </option>
-              ))}
-            </select>
+      {showCreateForm && (
+        <form className="card" onSubmit={handleCreateMatch}>
+          <div className="row" style={{ justifyContent: 'space-between', marginBottom: 14 }}>
+            <h3 style={{ margin: 0 }}>Create New Match</h3>
+            <button type="button" onClick={() => setShowCreateForm(false)}>
+              Cancel
+            </button>
           </div>
+
+          {/* Step 1: Team 1 Name, Player Count, and Synchronized Player Names */}
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-              gap: 8
+              padding: 12,
+              border: '1px solid rgba(148,163,184,0.2)',
+              borderRadius: 10,
+              marginBottom: 14
             }}
           >
-            {teamAPlayers.map((name, idx) => (
+            <div className="row" style={{ marginBottom: 10 }}>
               <input
-                key={`a-${idx}`}
-                placeholder={`${teamAName.trim() || 'Team 1'} — Player ${idx + 1}`}
-                value={name}
-                onChange={(e) => updateTeamAPlayer(idx, e.target.value)}
+                placeholder="Team 1 Name (e.g. CSE Strikers)"
+                value={teamAName}
+                onChange={(e) => setTeamAName(e.target.value)}
+                style={{ flex: 1, minWidth: 200 }}
               />
-            ))}
-          </div>
-        </div>
-
-        {/* Step 2: Team 2 Name, Player Count, and Synchronized Player Names */}
-        <div
-          style={{
-            padding: 12,
-            border: '1px solid rgba(148,163,184,0.2)',
-            borderRadius: 10,
-            marginBottom: 14
-          }}
-        >
-          <div className="row" style={{ marginBottom: 10 }}>
-            <input
-              placeholder="Team 2 Name (e.g. ECE Titans)"
-              value={teamBName}
-              onChange={(e) => setTeamBName(e.target.value)}
-              style={{ flex: 1, minWidth: 200 }}
-            />
-            <label className="muted" style={{ fontSize: 13 }}>
-              Players:
-            </label>
-            <select value={teamBCount} onChange={(e) => handleTeamBCountChange(e.target.value)}>
-              {Array.from({ length: 14 }, (_, i) => i + 2).map((n) => (
-                <option key={n} value={n}>
-                  {n} players
-                </option>
+              <label className="muted" style={{ fontSize: 13 }}>
+                Players:
+              </label>
+              <select value={teamACount} onChange={(e) => handleTeamACountChange(e.target.value)}>
+                {Array.from({ length: 14 }, (_, i) => i + 2).map((n) => (
+                  <option key={n} value={n}>
+                    {n} players
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                gap: 8
+              }}
+            >
+              {teamAPlayers.map((name, idx) => (
+                <input
+                  key={`a-${idx}`}
+                  placeholder={`${teamAName.trim() || 'Team 1'} — Player ${idx + 1}`}
+                  value={name}
+                  onChange={(e) => updateTeamAPlayer(idx, e.target.value)}
+                />
               ))}
-            </select>
+            </div>
           </div>
+
+          {/* Step 2: Team 2 Name, Player Count, and Synchronized Player Names */}
           <div
             style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-              gap: 8
+              padding: 12,
+              border: '1px solid rgba(148,163,184,0.2)',
+              borderRadius: 10,
+              marginBottom: 14
             }}
           >
-            {teamBPlayers.map((name, idx) => (
+            <div className="row" style={{ marginBottom: 10 }}>
               <input
-                key={`b-${idx}`}
-                placeholder={`${teamBName.trim() || 'Team 2'} — Player ${idx + 1}`}
-                value={name}
-                onChange={(e) => updateTeamBPlayer(idx, e.target.value)}
+                placeholder="Team 2 Name (e.g. ECE Titans)"
+                value={teamBName}
+                onChange={(e) => setTeamBName(e.target.value)}
+                style={{ flex: 1, minWidth: 200 }}
               />
-            ))}
-          </div>
-        </div>
-
-        {/* Step 3: Number of Overs (chosen right after entering both teams), optional Title & Ground */}
-        <div className="row" style={{ marginBottom: 12 }}>
-          <label className="muted" style={{ fontSize: 13 }}>
-            Overs to be played:
-          </label>
-          <input
-            type="number"
-            min={1}
-            max={50}
-            value={oversLimit}
-            onChange={(e) => setOversLimit(e.target.value)}
-            style={{ width: 85 }}
-          />
-          <input
-            placeholder="Match title (optional)"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            style={{ flex: 1, minWidth: 180 }}
-          />
-          {grounds.length > 0 && (
-            <select value={groundId} onChange={(e) => setGroundId(e.target.value)}>
-              <option value="">Default ground</option>
-              {grounds.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name} ({g.city})
-                </option>
+              <label className="muted" style={{ fontSize: 13 }}>
+                Players:
+              </label>
+              <select value={teamBCount} onChange={(e) => handleTeamBCountChange(e.target.value)}>
+                {Array.from({ length: 14 }, (_, i) => i + 2).map((n) => (
+                  <option key={n} value={n}>
+                    {n} players
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                gap: 8
+              }}
+            >
+              {teamBPlayers.map((name, idx) => (
+                <input
+                  key={`b-${idx}`}
+                  placeholder={`${teamBName.trim() || 'Team 2'} — Player ${idx + 1}`}
+                  value={name}
+                  onChange={(e) => updateTeamBPlayer(idx, e.target.value)}
+                />
               ))}
-            </select>
-          )}
-          <button type="submit" className="primary" disabled={submitting}>
-            {submitting ? 'Creating...' : 'Create Match'}
-          </button>
-        </div>
+            </div>
+          </div>
 
-        {error && <p style={{ color: '#f87171', margin: 0 }}>{error}</p>}
-        {notice && <p style={{ color: '#4ade80', margin: 0 }}>{notice}</p>}
-      </form>
+          {/* Step 3: Number of Overs (chosen right after entering both teams), optional Title & Ground */}
+          <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+            <label className="muted" style={{ fontSize: 13 }}>
+              Overs to be played:
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={oversLimit}
+              onChange={(e) => setOversLimit(e.target.value)}
+              style={{ width: 85 }}
+            />
+            <input
+              placeholder="Match title (optional)"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              style={{ flex: 1, minWidth: 180 }}
+            />
+            {grounds.length > 0 && (
+              <select value={groundId} onChange={(e) => setGroundId(e.target.value)}>
+                <option value="">Default ground</option>
+                {grounds.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name} ({g.city})
+                  </option>
+                ))}
+              </select>
+            )}
+            <button type="submit" className="primary" disabled={submitting}>
+              {submitting ? 'Creating...' : 'Create Match'}
+            </button>
+          </div>
+
+          {error && <p style={{ color: '#f87171', margin: 0 }}>{error}</p>}
+          {notice && <p style={{ color: '#4ade80', margin: 0 }}>{notice}</p>}
+        </form>
+      )}
     </div>
   );
 }

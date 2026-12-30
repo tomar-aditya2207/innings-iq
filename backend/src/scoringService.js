@@ -117,6 +117,17 @@ export function computeActiveCrease(last, totalLegalBalls) {
   };
 }
 
+export function computeFreeHitPending(deliveriesDesc) {
+  if (!Array.isArray(deliveriesDesc) || deliveriesDesc.length === 0) return false;
+  for (const d of deliveriesDesc) {
+    const ext = d.extra_type || 'NONE';
+    if (ext === 'NO_BALL') return true;
+    if (ext === 'WIDE') continue;
+    return false;
+  }
+  return false;
+}
+
 export async function getMatchCreatorHash(matchId) {
   const [[row]] = await pool.query(
     'SELECT id, creator_token_hash FROM matches WHERE id = ?',
@@ -304,6 +315,7 @@ export async function getMatchState(matchId) {
     }
 
     const lastDelivery = rows[0] || null;
+    const isFreeHit = !currentInnings.is_completed && computeFreeHitPending(rows);
     const lastOverBowlerId =
       activeCrease?.overCompleted && lastDelivery ? Number(lastDelivery.bowler_id) : null;
 
@@ -319,7 +331,8 @@ export async function getMatchState(matchId) {
         !currentInnings.is_completed &&
         Boolean(lastDelivery?.is_wicket) &&
         currentInnings.wickets < maxWickets,
-      needsNextBowler: !currentInnings.is_completed && Boolean(activeCrease?.overCompleted)
+      needsNextBowler: !currentInnings.is_completed && Boolean(activeCrease?.overCompleted),
+      isFreeHit
     };
   }
 
@@ -381,6 +394,7 @@ export async function getMatchState(matchId) {
     };
 
     const extras = { b: 0, lb: 0, w: 0, nb: 0, total: 0 };
+    const nonBowlerOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
 
     for (const d of allDeliveries) {
       const extraType = d.extra_type || 'NONE';
@@ -426,11 +440,15 @@ export async function getMatchState(matchId) {
           outBatter.status = `st b ${d.bowler_name}`;
         } else if (wType === 'Run Out') {
           outBatter.status = 'run out';
+        } else if (wType === 'Obstructing the Field') {
+          outBatter.status = 'obstructing the field';
+        } else if (wType === 'Hit the Ball Twice') {
+          outBatter.status = 'hit the ball twice';
         } else {
           outBatter.status = `${wType.toLowerCase()} (${d.bowler_name})`;
         }
 
-        if (wType !== 'Run Out') {
+        if (!nonBowlerOuts.includes(wType)) {
           bowler.wickets += 1;
         }
       }
@@ -573,6 +591,25 @@ export async function recordBall({
       );
     }
 
+    // Enforce ICC Free Hit dismissal rules
+    const [recentForFh] = await conn.query(
+      'SELECT extra_type FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 20',
+      [inningsId]
+    );
+    const isFreeHitBall = computeFreeHitPending(recentForFh);
+    const nonBowlerOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
+    if (isFreeHitBall && isWicket) {
+      const chosenType = wicketType || 'Caught';
+      if (!nonBowlerOuts.includes(chosenType)) {
+        throw Object.assign(
+          new Error(
+            `Free Hit active! Cannot be out ${chosenType}. Only Run Out, Obstructing the Field, or Hit the Ball Twice are allowed.`
+          ),
+          { status: 400 }
+        );
+      }
+    }
+
     const batRuns = Number(runsOffBat) || 0;
     const extRuns = Number(extraRuns) || 0;
     const isLegal = extraType !== 'WIDE' && extraType !== 'NO_BALL';
@@ -634,7 +671,7 @@ export async function recordBall({
     );
 
     const bowlerRuns = extraType === 'BYE' || extraType === 'LEG_BYE' ? 0 : totalAdded;
-    const bowlerWicket = isWicket && wicketType !== 'Run Out' ? 1 : 0;
+    const bowlerWicket = isWicket && !nonBowlerOuts.includes(wicketType) ? 1 : 0;
     await conn.query(
       `UPDATE player_career_stats
        SET balls_bowled = balls_bowled + ?,
@@ -658,7 +695,7 @@ export async function undoLastBall(inningsId) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [[last]] = await conn.query(
+    const [[last]] = await pool.query(
       'SELECT * FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE',
       [inningsId]
     );
@@ -672,7 +709,8 @@ export async function undoLastBall(inningsId) {
     const totalAdded = last.runs_off_bat + last.extra_runs;
     const ballFaced = last.extra_type === 'WIDE' ? 0 : 1;
     const bowlerRuns = last.extra_type === 'BYE' || last.extra_type === 'LEG_BYE' ? 0 : totalAdded;
-    const bowlerWicket = last.is_wicket && last.wicket_type !== 'Run Out' ? 1 : 0;
+    const nonBowlerOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
+    const bowlerWicket = last.is_wicket && !nonBowlerOuts.includes(last.wicket_type) ? 1 : 0;
 
     await conn.query('DELETE FROM deliveries WHERE id = ?', [last.id]);
     await conn.query(

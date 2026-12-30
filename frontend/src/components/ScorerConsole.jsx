@@ -24,12 +24,19 @@ export default function ScorerConsole({
   const currentInnings = matchState?.currentInnings;
   const activeCrease = matchState?.activeCrease;
   const meta = matchState?.inningsMeta || {};
+  const isFreeHit = Boolean(meta.isFreeHit);
   const creatorToken = match ? getCreatorToken(match.id) : null;
 
   const dismissedIds = new Set((meta.dismissedPlayerIds || []).map(Number));
   const bowlerBalls = meta.bowlerLegalBalls || {};
   const maxBowlerBalls = (meta.maxOversPerBowler || 0) * 6;
   const lastOverBowlerId = meta.lastOverBowlerId ? Number(meta.lastOverBowlerId) : null;
+
+  useEffect(() => {
+    if (isFreeHit) {
+      setWicketType('Run Out');
+    }
+  }, [isFreeHit]);
 
   useEffect(() => {
     if (!activeCrease) return;
@@ -58,7 +65,9 @@ export default function ScorerConsole({
   if (!match) {
     return (
       <div className="card">
-        <p className="muted">Select a match from Schedule &amp; Teams first.</p>
+        <p className="muted" style={{ margin: 0 }}>
+          Select a match from Schedule &amp; Teams first.
+        </p>
       </div>
     );
   }
@@ -246,10 +255,13 @@ export default function ScorerConsole({
           <div className="card">
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div>
-                <h2 style={{ margin: 0 }}>
-                  {currentInnings.batting_short}: {currentInnings.total_runs}/
-                  {currentInnings.wickets} ({currentInnings.overs} / {match.overs_limit} ov)
-                </h2>
+                <div className="row" style={{ gap: 10 }}>
+                  <h2 style={{ margin: 0 }}>
+                    {currentInnings.batting_short}: {currentInnings.total_runs}/
+                    {currentInnings.wickets} ({currentInnings.overs} / {match.overs_limit} ov)
+                  </h2>
+                  {isFreeHit && <span className="free-hit-badge">FREE HIT</span>}
+                </div>
                 {currentInnings.target_runs && (
                   <div className="muted" style={{ fontSize: 13 }}>
                     Target: {currentInnings.target_runs}
@@ -260,11 +272,17 @@ export default function ScorerConsole({
                 Undo Last Ball
               </button>
             </div>
+            {isFreeHit && (
+              <div className="free-hit-banner">
+                FREE HIT — Next legal delivery! Batter can only be out Run Out, Obstructing the
+                Field, or Hit the Ball Twice.
+              </div>
+            )}
           </div>
 
           {meta.isCompleted && (
-            <div className="card" style={{ border: '1px solid #4ade80' }}>
-              <strong style={{ color: '#4ade80' }}>Innings Complete!</strong>{' '}
+            <div className="card" style={{ border: '1px solid var(--primary)' }}>
+              <strong style={{ color: 'var(--primary)' }}>Innings Complete!</strong>{' '}
               {currentInnings.wickets >= meta.maxWickets
                 ? 'All out.'
                 : currentInnings.target_runs &&
@@ -374,16 +392,18 @@ export default function ScorerConsole({
                     min={1}
                     max={7}
                     value={extraRuns || 1}
-                    onChange={(e) => setExtraRuns(Number(e.target.value))}
+                    onChange={(e) => setExtrasRunsSafe(e.target.value)}
                     style={{ width: 70 }}
                   />
                 )}
                 <select value={wicketType} onChange={(e) => setWicketType(e.target.value)}>
-                  <option value="Caught">Caught</option>
-                  <option value="Bowled">Bowled</option>
-                  <option value="LBW">LBW</option>
+                  <option value="Caught" disabled={isFreeHit}>Caught</option>
+                  <option value="Bowled" disabled={isFreeHit}>Bowled</option>
+                  <option value="LBW" disabled={isFreeHit}>LBW</option>
                   <option value="Run Out">Run Out</option>
-                  <option value="Stumped">Stumped</option>
+                  <option value="Stumped" disabled={isFreeHit}>Stumped</option>
+                  <option value="Obstructing the Field">Obstructing the Field</option>
+                  <option value="Hit the Ball Twice">Hit the Ball Twice</option>
                 </select>
                 <button
                   type="button"
@@ -399,14 +419,14 @@ export default function ScorerConsole({
         </>
       )}
 
-      {error && <p style={{ color: '#f87171', margin: 0 }}>{error}</p>}
+      {error && <p style={{ color: 'var(--danger)', margin: 0 }}>{error}</p>}
 
       {showBatterModal && (
         <div
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0,0,0,0.75)',
+            background: 'rgba(32, 41, 35, 0.55)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -442,7 +462,7 @@ export default function ScorerConsole({
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0,0,0,0.75)',
+            background: 'rgba(32, 41, 35, 0.55)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -479,4 +499,8 @@ export default function ScorerConsole({
       )}
     </div>
   );
+
+  function setExtrasRunsSafe(val) {
+    setExtraRuns(Number(val));
+  }
 }

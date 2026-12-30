@@ -16,6 +16,7 @@ import StatsAndDls from './components/StatsAndDls.jsx';
 
 export default function App() {
   const [tab, setTab] = useState('schedule');
+  const [viewerMode, setViewerMode] = useState('live');
   const [bootstrap, setBootstrap] = useState({ matches: [], teams: [], grounds: [], players: [] });
   const [selectedMatchId, setSelectedMatchId] = useState(null);
   const [matchState, setMatchState] = useState(null);
@@ -24,6 +25,8 @@ export default function App() {
   const [siteUnlocked, setSiteUnlocked] = useState(isSiteUnlocked());
   const [sitePwInput, setSitePwInput] = useState('');
   const [sitePwError, setSitePwError] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
 
   const [isAdmin, setIsAdmin] = useState(isAdminLoggedIn());
 
@@ -53,6 +56,7 @@ export default function App() {
         setTab('scorer');
         window.history.replaceState({}, '', `/?match=${matchParam}`);
       } else {
+        setViewerMode('live');
         setTab('viewer');
       }
     }
@@ -100,6 +104,7 @@ export default function App() {
   async function handleSiteLogin(e) {
     e.preventDefault();
     setSitePwError('');
+    setPwBusy(true);
     try {
       await apiRequest('/api/auth/site-login', {
         method: 'POST',
@@ -111,6 +116,8 @@ export default function App() {
       loadBootstrap();
     } catch (err) {
       setSitePwError(err.message || 'Incorrect site password.');
+    } finally {
+      setPwBusy(false);
     }
   }
 
@@ -145,24 +152,42 @@ export default function App() {
 
   if (!siteUnlocked) {
     return (
-      <div className="app-shell" style={{ maxWidth: 420, marginTop: 80 }}>
-        <form className="card" onSubmit={handleSiteLogin}>
-          <h2 style={{ marginTop: 0 }}>Innings IQ</h2>
-          <p className="muted" style={{ fontSize: 13 }}>
-            Enter the site password to access Innings IQ.
-          </p>
-          <input
-            type="password"
-            placeholder="Enter site password"
-            value={sitePwInput}
-            onChange={(e) => setSitePwInput(e.target.value)}
-            style={{ width: '100%', marginBottom: 10 }}
-          />
-          <button type="submit" className="primary" style={{ width: '100%' }}>
-            Enter Site
-          </button>
-          {sitePwError && <p style={{ color: '#f87171', marginTop: 10 }}>{sitePwError}</p>}
-        </form>
+      <div className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-header">
+            <div className="auth-crest" />
+            <h1>Innings IQ</h1>
+            <p>Live Cricket Scoring &amp; Career Analytics</p>
+          </div>
+          <form className="auth-body" onSubmit={handleSiteLogin}>
+            <label>
+              Access Password
+              <div className="pw-field">
+                <input
+                  type={showPw ? 'text' : 'password'}
+                  placeholder="Enter site password"
+                  value={sitePwInput}
+                  onChange={(e) => setSitePwInput(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+                <button
+                  type="button"
+                  className="pw-toggle"
+                  onClick={() => setShowPw((v) => !v)}
+                  aria-label={showPw ? 'Hide password' : 'Show password'}
+                >
+                  {showPw ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </label>
+            {sitePwError && <p className="auth-error">{sitePwError}</p>}
+            <button type="submit" className="primary auth-submit" disabled={pwBusy}>
+              {pwBusy ? 'Verifying...' : 'Sign In to Innings IQ'}
+            </button>
+          </form>
+          <div className="auth-footer">Protected workspace • Made by adt&amp;co.</div>
+        </div>
       </div>
     );
   }
@@ -207,6 +232,12 @@ export default function App() {
           onRefresh={loadBootstrap}
           onOpenViewer={(id) => {
             setSelectedMatchId(id);
+            setViewerMode('live');
+            setTab('viewer');
+          }}
+          onOpenScorecard={(id) => {
+            setSelectedMatchId(id);
+            setViewerMode('scorecard');
             setTab('viewer');
           }}
           onOpenScorer={(id) => {
@@ -215,7 +246,13 @@ export default function App() {
           }}
         />
       )}
-      {tab === 'viewer' && <ViewerBoard matchState={matchState} />}
+      {tab === 'viewer' && (
+        <ViewerBoard
+          matchState={matchState}
+          players={bootstrap.players}
+          initialView={viewerMode}
+        />
+      )}
       {tab === 'scorer' && (
         <ScorerConsole
           matchState={matchState}
@@ -224,6 +261,7 @@ export default function App() {
           onMatchTerminated={handleMatchTerminated}
           onOpenViewer={(id) => {
             setSelectedMatchId(id);
+            setViewerMode('live');
             setTab('viewer');
           }}
         />

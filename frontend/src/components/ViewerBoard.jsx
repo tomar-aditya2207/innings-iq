@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
 
-export default function ViewerBoard({ matchState, players = [] }) {
-  const [viewMode, setViewMode] = useState('live'); // 'live' | 'scorecard'
+export default function ViewerBoard({ matchState, players = [], initialView = 'live' }) {
+  const [viewMode, setViewMode] = useState(initialView); // 'live' | 'scorecard'
   const [selectedInningsId, setSelectedInningsId] = useState(null);
+
+  useEffect(() => {
+    setViewMode(initialView);
+  }, [initialView]);
 
   const match = matchState?.match;
   const currentInnings = matchState?.currentInnings;
@@ -56,7 +60,6 @@ export default function ViewerBoard({ matchState, players = [] }) {
     if (!id) return '—';
     const p = players.find((x) => Number(x.id) === Number(id));
     if (p) return p.full_name;
-    // Fallback to names embedded in recentDeliveries from the backend
     for (const d of recentDeliveries) {
       if (Number(d.striker_id) === Number(id) && d.striker_name) return d.striker_name;
       if (Number(d.non_striker_id) === Number(id) && d.non_striker_name) return d.non_striker_name;
@@ -105,18 +108,18 @@ export default function ViewerBoard({ matchState, players = [] }) {
 
   return (
     <div style={{ display: 'grid', gap: 14 }}>
-      {/* Live / Scorecard Sub-Navigation */}
-      <div className="row" style={{ gap: 8 }}>
+      {/* Cricbuzz-style Live / Scorecard Header Bar */}
+      <div className="subtabs">
         <button
           type="button"
-          className={viewMode === 'live' ? 'primary' : ''}
+          className={viewMode === 'live' ? 'active' : ''}
           onClick={() => setViewMode('live')}
         >
           Live
         </button>
         <button
           type="button"
-          className={viewMode === 'scorecard' ? 'primary' : ''}
+          className={viewMode === 'scorecard' ? 'active' : ''}
           onClick={() => setViewMode('scorecard')}
         >
           Scorecard
@@ -131,9 +134,12 @@ export default function ViewerBoard({ matchState, players = [] }) {
                 {match.title} • Innings {currentInnings.innings_number} • {match.overs_limit} Overs
                 {meta?.isCompleted ? ' • Completed' : ' • Live'}
               </div>
-              <p className="scoreboard-team">
-                {currentInnings.batting_team_name || currentInnings.batting_short}
-              </p>
+              <div className="row" style={{ gap: 10 }}>
+                <p className="scoreboard-team">
+                  {currentInnings.batting_team_name || currentInnings.batting_short}
+                </p>
+                {meta?.isFreeHit && <span className="free-hit-badge">FREE HIT</span>}
+              </div>
               <div className="score-big">
                 {currentInnings.total_runs}/{currentInnings.wickets}
                 <span className="score-overs">({currentInnings.overs} ov)</span>
@@ -220,9 +226,8 @@ export default function ViewerBoard({ matchState, players = [] }) {
           </div>
         </div>
       ) : (
-        /* Full Cricbuzz-style Scorecard View */
         <div style={{ display: 'grid', gap: 14 }}>
-          {scorecards.length > 1 && (
+          {scorecards.length > 0 && (
             <div className="row" style={{ gap: 8 }}>
               {[...scorecards].reverse().map((sc) => (
                 <button
@@ -237,7 +242,13 @@ export default function ViewerBoard({ matchState, players = [] }) {
             </div>
           )}
 
-          {activeScorecard && (
+          {!activeScorecard ? (
+            <div className="card">
+              <p className="muted" style={{ margin: 0 }}>
+                Scorecard will appear once the first ball is recorded.
+              </p>
+            </div>
+          ) : (
             <div className="scoreboard">
               <div className="scoreboard-header" style={{ padding: '14px 20px' }}>
                 <div style={{ fontWeight: 700, fontSize: '1rem' }}>
@@ -255,7 +266,7 @@ export default function ViewerBoard({ matchState, players = [] }) {
                 </div>
               </div>
 
-              <div style={{ padding: '0 0 12px' }}>
+              <div style={{ paddingBottom: 10 }}>
                 <table>
                   <thead>
                     <tr>
