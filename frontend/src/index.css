@@ -734,20 +734,21 @@ tbody tr:last-child td {
   min-height: 100vh;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 24px 16px;
+  justify-content: flex-end;
+  padding: 24px 8vw;
+  background-color: #141c17;
   background-image:
-    linear-gradient(rgba(14, 28, 20, 0.55), rgba(14, 28, 20, 0.72)),
+    linear-gradient(to right, rgba(14, 28, 20, 0.08) 0%, rgba(14, 28, 20, 0.45) 55%, rgba(14, 28, 20, 0.85) 100%),
     url('/KING.jpg');
-  background-size: cover;
-  background-position: center 65%;
+  background-size: auto 100%;
+  background-position: 15% center;
   background-repeat: no-repeat;
 }
 
 .auth-card {
   width: 100%;
-  max-width: 410px;
-  background: rgba(255, 255, 255, 0.92);
+  max-width: 400px;
+  background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -755,6 +756,15 @@ tbody tr:last-child td {
   overflow: hidden;
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.35);
   animation: panelIn 0.25s ease;
+}
+
+@media (max-width: 720px) {
+  .auth-shell {
+    justify-content: center;
+    padding: 24px 16px;
+    background-size: cover;
+    background-position: center 55%;
+  }
 }
 
 .auth-header {
