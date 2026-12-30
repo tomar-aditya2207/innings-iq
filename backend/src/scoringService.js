@@ -56,8 +56,74 @@ function makeShortName(teamName) {
   return (cleaned.slice(0, 3) || 'TM').toUpperCase();
 }
 
+export const NON_BOWLER_OUTS = [
+  'Run Out',
+  'Obstructing the Field',
+  'Hit the Ball Twice',
+  'Timed Out',
+  'Retired Out'
+];
+
+export function isBowlerWicket(wicketType) {
+  return ['Bowled', 'Caught', 'LBW', 'Stumped', 'Hit Wicket'].includes(wicketType);
+}
+
+export function formatDismissalText(d, bowlerName, primaryFielder, secondaryFielder) {
+  const wType = d.wicket_type || 'Caught';
+  const f1 = primaryFielder || d.fielder_name_override || null;
+  const f2 = secondaryFielder || null;
+  const isWk = Boolean(d.is_keeper_dismissal);
+
+  switch (wType) {
+    case 'Bowled':
+      return `b ${bowlerName}`;
+    case 'LBW':
+      return `lbw b ${bowlerName}`;
+    case 'Hit Wicket':
+      return `hit wicket b ${bowlerName}`;
+    case 'Caught': {
+      if (d.fielder_id && Number(d.fielder_id) === Number(d.bowler_id)) {
+        return `c & b ${bowlerName}`;
+      }
+      if (f1) {
+        return `c ${isWk ? `†${f1}` : f1} b ${bowlerName}`;
+      }
+      return `c b ${bowlerName}`;
+    }
+    case 'Stumped':
+      return f1 ? `st †${f1} b ${bowlerName}` : `st b ${bowlerName}`;
+    case 'Run Out': {
+      if (f1 && f2 && f1 !== f2) return `run out (${f1}/${f2})`;
+      if (f1) return `run out (${f1})`;
+      return 'run out';
+    }
+    case 'Obstructing the Field':
+      return 'obstructing the field';
+    case 'Hit the Ball Twice':
+      return 'hit the ball twice';
+    case 'Timed Out':
+      return 'timed out';
+    case 'Retired Out':
+      return 'retired out';
+    case 'Retired Hurt':
+      return 'retired - not out';
+    default:
+      return `${String(wType).toLowerCase()} (${bowlerName})`;
+  }
+}
+
 export function computeActiveCrease(last, totalLegalBalls) {
   if (!last) return null;
+
+  const eventType = last.event_type || 'DELIVERY';
+  if (eventType === 'PENALTY') {
+    return {
+      strikerId: last.striker_id,
+      nonStrikerId: last.non_striker_id,
+      bowlerId: last.bowler_id,
+      overCompleted: false
+    };
+  }
 
   let striker = last.striker_id;
   let nonStriker = last.non_striker_id;
@@ -65,6 +131,17 @@ export function computeActiveCrease(last, totalLegalBalls) {
   const swapEnds = () => {
     [striker, nonStriker] = [nonStriker, striker];
   };
+
+  if (eventType === 'RETIRED_HURT' || eventType === 'RETIRED_OUT') {
+    const outId = Number(last.dismissed_player_id || last.striker_id);
+    if (Number(striker) === outId) striker = null;
+    else if (Number(nonStriker) === outId) nonStriker = null;
+    return { strikerId: striker, nonStrikerId: nonStriker, bowlerId: last.bowler_id, overCompleted: false };
+  }
+
+  if (eventType === 'RETIRED_RETURN') {
+    return { strikerId: striker, nonStrikerId: nonStriker, bowlerId: last.bowler_id, overCompleted: false };
+  }
 
   const extraType = last.extra_type || 'NONE';
   const isLegal = extraType !== 'WIDE' && extraType !== 'NO_BALL';
@@ -85,29 +162,19 @@ export function computeActiveCrease(last, totalLegalBalls) {
   const dismissedId = Number(last.dismissed_player_id || last.striker_id);
 
   if (isWicket && wicketType !== 'Run Out') {
-    // MCC Law 18.11: Caught, Bowled, LBW, Stumped, etc.
-    // Not-out batter returns to original end; incoming takes striker's end (before end-of-over swap).
     const surviving = Number(last.striker_id) === dismissedId ? last.non_striker_id : last.striker_id;
     striker = null;
     nonStriker = surviving;
   } else {
-    // Normal delivery or Run Out (physical crossings matter)
-    if (crossingRuns % 2 === 1) {
-      swapEnds();
-    }
+    if (crossingRuns % 2 === 1) swapEnds();
     if (isWicket) {
-      if (Number(striker) === dismissedId) {
-        striker = null;
-      } else if (Number(nonStriker) === dismissedId) {
-        nonStriker = null;
-      }
+      if (Number(striker) === dismissedId) striker = null;
+      else if (Number(nonStriker) === dismissedId) nonStriker = null;
     }
   }
 
   const overCompleted = isLegal && Number(totalLegalBalls) > 0 && Number(totalLegalBalls) % 6 === 0;
-  if (overCompleted) {
-    swapEnds();
-  }
+  if (overCompleted) swapEnds();
 
   return {
     strikerId: striker,
@@ -120,12 +187,141 @@ export function computeActiveCrease(last, totalLegalBalls) {
 export function computeFreeHitPending(deliveriesDesc) {
   if (!Array.isArray(deliveriesDesc) || deliveriesDesc.length === 0) return false;
   for (const d of deliveriesDesc) {
+    const ev = d.event_type || 'DELIVERY';
+    if (ev !== 'DELIVERY') continue;
     const ext = d.extra_type || 'NONE';
     if (ext === 'NO_BALL') return true;
     if (ext === 'WIDE') continue;
     return false;
   }
   return false;
+}
+
+function buildResultText(matchRow, inn1, inn2, inn2MaxWickets) {
+  if (!inn1 || !inn2) return null;
+  const r1 = Number(inn1.total_runs || 0);
+  const r2 = Number(inn2.total_runs || 0);
+  const t1Name = inn1.batting_team_name || matchRow.team_a_name;
+  const t2Name = inn2.batting_team_name || matchRow.team_b_name;
+
+  if (r2 > r1) {
+    const wktsLeft = Math.max(1, inn2MaxWickets - Number(inn2.wickets || 0));
+    const maxBalls = Number(matchRow.overs_limit || 0) * 6;
+    const ballsLeft = Math.max(0, maxBalls - Number(inn2.legal_balls || 0));
+    const wLabel = wktsLeft === 1 ? 'wicket' : 'wickets';
+    const bLabel = ballsLeft === 1 ? 'ball' : 'balls';
+    return `${t2Name} won by ${wktsLeft} ${wLabel} (${ballsLeft} ${bLabel} left)`;
+  }
+  if (r1 > r2) {
+    const diff = r1 - r2;
+    const rLabel = diff === 1 ? 'run' : 'runs';
+    return `${t1Name} won by ${diff} ${rLabel}`;
+  }
+  return 'Match tied';
+}
+
+export function computePlayerOfTheMatch(scorecards, allDeliveriesByInnings, winningTeamId) {
+  const stats = new Map();
+  const ensure = (id, name, teamId) => {
+    const key = Number(id);
+    if (!key) return null;
+    if (!stats.has(key)) {
+      stats.set(key, {
+        playerId: key,
+        name: name || `Player #${key}`,
+        teamId: Number(teamId || 0),
+        runs: 0,
+        fours: 0,
+        sixes: 0,
+        wickets: 0,
+        maidens: 0,
+        bowledOrLbw: 0,
+        catches: 0,
+        runOuts: 0,
+        stumpings: 0,
+        bestRuns: 0,
+        bestWkts: 0,
+        bestBowlRuns: 0
+      });
+    }
+    return stats.get(key);
+  };
+
+  for (const sc of scorecards) {
+    for (const b of sc.batting) {
+      const s = ensure(b.playerId, b.name, sc.battingTeamId);
+      if (!s) continue;
+      s.runs += b.runs;
+      s.fours += b.fours;
+      s.sixes += b.sixes;
+      if (b.runs > s.bestRuns) s.bestRuns = b.runs;
+    }
+    for (const bw of sc.bowling) {
+      const s = ensure(bw.playerId, bw.name, sc.bowlingTeamId);
+      if (!s) continue;
+      s.wickets += bw.wickets;
+      s.maidens += bw.maidens;
+      if (bw.wickets > s.bestWkts || (bw.wickets === s.bestWkts && bw.runs < s.bestBowlRuns)) {
+        s.bestWkts = bw.wickets;
+        s.bestBowlRuns = bw.runs;
+      }
+    }
+
+    const delList = allDeliveriesByInnings.get(sc.inningsId) || [];
+    for (const d of delList) {
+      if (!d.is_wicket) continue;
+      const wType = d.wicket_type || '';
+      if (wType === 'Bowled' || wType === 'LBW') {
+        const bw = ensure(d.bowler_id, d.bowler_name, sc.bowlingTeamId);
+        if (bw) bw.bowledOrLbw += 1;
+      }
+      if (wType === 'Caught' && d.fielder_id) {
+        const f = ensure(d.fielder_id, d.fielder_name, sc.bowlingTeamId);
+        if (f) f.catches += 1;
+      } else if (wType === 'Stumped' && d.fielder_id) {
+        const f = ensure(d.fielder_id, d.fielder_name, sc.bowlingTeamId);
+        if (f) f.stumpings += 1;
+      } else if (wType === 'Run Out' && d.fielder_id) {
+        const f = ensure(d.fielder_id, d.fielder_name, sc.bowlingTeamId);
+        if (f) f.runOuts += 1;
+      }
+    }
+  }
+
+  let best = null;
+  for (const s of stats.values()) {
+    let pts = s.runs * 1.0 + s.fours * 1.0 + s.sixes * 2.0;
+    if (s.runs >= 100) pts += 16;
+    else if (s.runs >= 50) pts += 8;
+    else if (s.runs >= 30) pts += 4;
+
+    pts += s.wickets * 25.0 + s.maidens * 12.0 + s.bowledOrLbw * 4.0;
+    if (s.wickets >= 5) pts += 16;
+    else if (s.wickets >= 4) pts += 8;
+    else if (s.wickets >= 3) pts += 4;
+
+    pts += s.catches * 8.0 + s.runOuts * 10.0 + s.stumpings * 12.0;
+    if (winningTeamId && s.teamId === Number(winningTeamId)) pts += 5.0;
+
+    const parts = [];
+    if (s.runs > 0) parts.push(`${s.runs} runs`);
+    if (s.wickets > 0) parts.push(`${s.wickets}/${s.bestBowlRuns}`);
+    if (s.maidens > 0) parts.push(`${s.maidens}m`);
+    if (s.catches > 0) parts.push(`${s.catches}c`);
+    const summary = `${parts.join(', ') || 'Impact'} • ${pts.toFixed(1)} pts`;
+
+    const candidate = { ...s, points: Number(pts.toFixed(1)), summary };
+    if (
+      !best ||
+      candidate.points > best.points ||
+      (candidate.points === best.points && candidate.runs > best.runs) ||
+      (candidate.points === best.points && candidate.runs === best.runs && candidate.wickets > best.wickets)
+    ) {
+      best = candidate;
+    }
+  }
+
+  return best;
 }
 
 export async function getMatchCreatorHash(matchId) {
@@ -225,12 +421,7 @@ export async function createCustomMatch({ title, groundId, oversLimit, teamA, te
     );
 
     await conn.commit();
-    return {
-      id: matchRes.insertId,
-      creatorToken,
-      teamAId,
-      teamBId
-    };
+    return { id: matchRes.insertId, creatorToken, teamAId, teamBId };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -271,89 +462,30 @@ export async function getMatchState(matchId) {
   let activeCrease = null;
   let inningsMeta = null;
 
-  if (currentInnings) {
-    const [rows] = await pool.query(
-      `SELECT d.*, s.full_name AS striker_name, ns.full_name AS non_striker_name, b.full_name AS bowler_name
-       FROM deliveries d
-       JOIN players s ON s.id = d.striker_id
-       JOIN players ns ON ns.id = d.non_striker_id
-       JOIN players b ON b.id = d.bowler_id
-       WHERE d.innings_id = ?
-       ORDER BY d.id DESC
-       LIMIT 18`,
-      [currentInnings.id]
-    );
-    recentDeliveries = rows;
-    activeCrease = computeActiveCrease(rows[0], currentInnings.legal_balls);
-
-    const [[batTeamCountRow]] = await pool.query(
-      'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
-      [currentInnings.batting_team_id]
-    );
-    const battingTeamSize = Number(batTeamCountRow?.cnt || 11);
-    const maxWickets = Math.max(1, battingTeamSize - 1);
-
-    const [dismissedRows] = await pool.query(
-      `SELECT DISTINCT dismissed_player_id AS player_id
-       FROM deliveries
-       WHERE innings_id = ? AND is_wicket = 1 AND dismissed_player_id IS NOT NULL`,
-      [currentInnings.id]
-    );
-    const dismissedPlayerIds = dismissedRows.map((r) => Number(r.player_id));
-
-    const [bowlerRows] = await pool.query(
-      `SELECT bowler_id,
-              SUM(CASE WHEN extra_type NOT IN ('WIDE', 'NO_BALL') THEN 1 ELSE 0 END) AS legal_balls
-       FROM deliveries
-       WHERE innings_id = ?
-       GROUP BY bowler_id`,
-      [currentInnings.id]
-    );
-    const bowlerLegalBalls = {};
-    for (const row of bowlerRows) {
-      bowlerLegalBalls[Number(row.bowler_id)] = Number(row.legal_balls || 0);
-    }
-
-    const lastDelivery = rows[0] || null;
-    const isFreeHit = !currentInnings.is_completed && computeFreeHitPending(rows);
-    const lastOverBowlerId =
-      activeCrease?.overCompleted && lastDelivery ? Number(lastDelivery.bowler_id) : null;
-
-    inningsMeta = {
-      battingTeamSize,
-      maxWickets,
-      maxOversPerBowler: getMaxOversPerBowler(rawMatch.overs_limit),
-      dismissedPlayerIds,
-      bowlerLegalBalls,
-      lastOverBowlerId,
-      isCompleted: Boolean(currentInnings.is_completed),
-      needsNextBatter:
-        !currentInnings.is_completed &&
-        Boolean(lastDelivery?.is_wicket) &&
-        currentInnings.wickets < maxWickets,
-      needsNextBowler: !currentInnings.is_completed && Boolean(activeCrease?.overCompleted),
-      isFreeHit
-    };
-  }
-
-  // Build full Cricbuzz-style scorecard per innings from deliveries
   const scorecards = [];
+  const allDeliveriesByInnings = new Map();
+
   for (const inn of innings) {
     const [allDeliveries] = await pool.query(
       `SELECT d.*,
               s.full_name AS striker_name,
               ns.full_name AS non_striker_name,
               b.full_name AS bowler_name,
-              pd.full_name AS dismissed_name
+              pd.full_name AS dismissed_name,
+              f1.full_name AS fielder_name,
+              f2.full_name AS secondary_fielder_name
        FROM deliveries d
        JOIN players s ON s.id = d.striker_id
        JOIN players ns ON ns.id = d.non_striker_id
        JOIN players b ON b.id = d.bowler_id
        LEFT JOIN players pd ON pd.id = d.dismissed_player_id
+       LEFT JOIN players f1 ON f1.id = d.fielder_id
+       LEFT JOIN players f2 ON f2.id = d.secondary_fielder_id
        WHERE d.innings_id = ?
        ORDER BY d.id ASC`,
       [inn.id]
     );
+    allDeliveriesByInnings.set(inn.id, allDeliveries);
 
     const [battingRoster] = await pool.query(
       'SELECT id, full_name FROM players WHERE team_id = ? ORDER BY id ASC',
@@ -372,7 +504,8 @@ export async function getMatchState(matchId) {
           fours: 0,
           sixes: 0,
           status: 'batting',
-          isOut: false
+          isOut: false,
+          isRetiredHurt: false
         });
       }
       return batterMap.get(key);
@@ -386,6 +519,7 @@ export async function getMatchState(matchId) {
           playerId: key,
           name,
           legalBalls: 0,
+          maidens: 0,
           runs: 0,
           wickets: 0
         });
@@ -393,21 +527,82 @@ export async function getMatchState(matchId) {
       return bowlerMap.get(key);
     };
 
-    const extras = { b: 0, lb: 0, w: 0, nb: 0, total: 0 };
-    const nonBowlerOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
+    const overBuckets = new Map();
+    const extras = { b: 0, lb: 0, w: 0, nb: 0, p: 0, total: 0 };
+    const fallOfWickets = [];
+    const retiredHurtSet = new Set();
+
+    let runningTotal = 0;
+    let runningLegalBalls = 0;
+    let runningWickets = 0;
+    let partnershipRuns = 0;
+    let partnershipBalls = 0;
 
     for (const d of allDeliveries) {
+      const eventType = d.event_type || 'DELIVERY';
       const extraType = d.extra_type || 'NONE';
       const runsOffBat = Number(d.runs_off_bat || 0);
       const extraRuns = Number(d.extra_runs || 0);
+
+      if (eventType === 'PENALTY') {
+        extras.p += extraRuns;
+        extras.total += extraRuns;
+        runningTotal += extraRuns;
+        continue;
+      }
+
+      if (eventType === 'RETIRED_HURT') {
+        const retId = Number(d.dismissed_player_id || d.striker_id);
+        const retName = d.dismissed_name || d.striker_name;
+        const b = ensureBatter(retId, retName);
+        b.isRetiredHurt = true;
+        b.status = inn.is_completed ? 'retired - not out' : 'retired hurt';
+        retiredHurtSet.add(retId);
+        partnershipRuns = 0;
+        partnershipBalls = 0;
+        continue;
+      }
+
+      if (eventType === 'RETIRED_OUT') {
+        const retId = Number(d.dismissed_player_id || d.striker_id);
+        const retName = d.dismissed_name || d.striker_name;
+        const b = ensureBatter(retId, retName);
+        b.isOut = true;
+        b.isRetiredHurt = false;
+        b.status = 'retired out';
+        retiredHurtSet.delete(retId);
+        runningWickets += 1;
+        fallOfWickets.push({
+          wicketNumber: runningWickets,
+          score: runningTotal,
+          batterName: retName,
+          overs: formatOvers(runningLegalBalls)
+        });
+        partnershipRuns = 0;
+        partnershipBalls = 0;
+        continue;
+      }
+
+      if (eventType === 'RETIRED_RETURN') {
+        const retId = Number(d.dismissed_player_id || d.striker_id);
+        const retName = d.dismissed_name || d.striker_name;
+        const b = ensureBatter(retId, retName);
+        b.isRetiredHurt = false;
+        b.status = 'batting';
+        retiredHurtSet.delete(retId);
+        continue;
+      }
+
       const isLegal = extraType !== 'WIDE' && extraType !== 'NO_BALL';
+      const totalAdded = runsOffBat + extraRuns;
+      runningTotal += totalAdded;
+      if (isLegal) runningLegalBalls += 1;
+      partnershipRuns += totalAdded;
+      if (isLegal) partnershipBalls += 1;
 
       const batter = ensureBatter(d.striker_id, d.striker_name);
       ensureBatter(d.non_striker_id, d.non_striker_name);
-
-      if (extraType !== 'WIDE') {
-        batter.balls += 1;
-      }
+      if (extraType !== 'WIDE') batter.balls += 1;
       batter.runs += runsOffBat;
       if (runsOffBat === 4) batter.fours += 1;
       if (runsOffBat === 6) batter.sixes += 1;
@@ -424,33 +619,59 @@ export async function getMatchState(matchId) {
         bowler.runs += runsOffBat + extraRuns;
       }
 
+      const overKey = `${d.bowler_id}:${d.over_number}`;
+      if (!overBuckets.has(overKey)) {
+        overBuckets.set(overKey, {
+          bowlerId: Number(d.bowler_id),
+          legalBalls: 0,
+          bowlerRuns: 0,
+          disqualified: false
+        });
+      }
+      const ob = overBuckets.get(overKey);
+      if (!isLegal) {
+        ob.disqualified = true;
+      } else {
+        ob.legalBalls += 1;
+        if (extraType !== 'BYE' && extraType !== 'LEG_BYE') {
+          ob.bowlerRuns += runsOffBat + extraRuns;
+        }
+      }
+
       if (d.is_wicket) {
         const outId = Number(d.dismissed_player_id || d.striker_id);
         const outName = d.dismissed_name || d.striker_name;
         const outBatter = ensureBatter(outId, outName);
         outBatter.isOut = true;
-        const wType = d.wicket_type || 'Caught';
-        if (wType === 'Bowled') {
-          outBatter.status = `b ${d.bowler_name}`;
-        } else if (wType === 'LBW') {
-          outBatter.status = `lbw b ${d.bowler_name}`;
-        } else if (wType === 'Caught') {
-          outBatter.status = `c & b ${d.bowler_name}`;
-        } else if (wType === 'Stumped') {
-          outBatter.status = `st b ${d.bowler_name}`;
-        } else if (wType === 'Run Out') {
-          outBatter.status = 'run out';
-        } else if (wType === 'Obstructing the Field') {
-          outBatter.status = 'obstructing the field';
-        } else if (wType === 'Hit the Ball Twice') {
-          outBatter.status = 'hit the ball twice';
-        } else {
-          outBatter.status = `${wType.toLowerCase()} (${d.bowler_name})`;
-        }
+        outBatter.isRetiredHurt = false;
+        outBatter.status = formatDismissalText(
+          d,
+          d.bowler_name,
+          d.fielder_name,
+          d.secondary_fielder_name
+        );
+        retiredHurtSet.delete(outId);
 
-        if (!nonBowlerOuts.includes(wType)) {
+        if (isBowlerWicket(d.wicket_type || 'Caught')) {
           bowler.wickets += 1;
         }
+
+        runningWickets += 1;
+        fallOfWickets.push({
+          wicketNumber: runningWickets,
+          score: runningTotal,
+          batterName: outName,
+          overs: formatOvers(runningLegalBalls)
+        });
+        partnershipRuns = 0;
+        partnershipBalls = 0;
+      }
+    }
+
+    for (const ob of overBuckets.values()) {
+      if (!ob.disqualified && ob.legalBalls === 6 && ob.bowlerRuns === 0) {
+        const bw = bowlerMap.get(ob.bowlerId);
+        if (bw) bw.maidens += 1;
       }
     }
 
@@ -472,6 +693,8 @@ export async function getMatchState(matchId) {
     scorecards.push({
       inningsId: inn.id,
       inningsNumber: inn.innings_number,
+      battingTeamId: inn.batting_team_id,
+      bowlingTeamId: inn.bowling_team_id,
       battingTeamName: inn.batting_team_name,
       battingShort: inn.batting_short,
       totalRuns: inn.total_runs,
@@ -481,12 +704,100 @@ export async function getMatchState(matchId) {
       batting,
       extras,
       yetToBat,
-      bowling
+      bowling,
+      fallOfWickets,
+      currentPartnership: { runs: partnershipRuns, balls: partnershipBalls },
+      retiredHurtPlayerIds: Array.from(retiredHurtSet)
     });
   }
 
+  if (currentInnings) {
+    const currentAll = allDeliveriesByInnings.get(currentInnings.id) || [];
+    recentDeliveries = currentAll.slice(-18).reverse();
+    activeCrease = computeActiveCrease(recentDeliveries[0], currentInnings.legal_balls);
+
+    const [[batTeamCountRow]] = await pool.query(
+      'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
+      [currentInnings.batting_team_id]
+    );
+    const battingTeamSize = Number(batTeamCountRow?.cnt || 11);
+    const maxWickets = Math.max(1, battingTeamSize - 1);
+
+    const dismissedPlayerIds = [];
+    const retiredHurtPlayerIds = [];
+    const currentSc = scorecards[scorecards.length - 1];
+    if (currentSc) {
+      for (const b of currentSc.batting) {
+        if (b.isOut) dismissedPlayerIds.push(Number(b.playerId));
+        if (b.isRetiredHurt) retiredHurtPlayerIds.push(Number(b.playerId));
+      }
+    }
+
+    const bowlerLegalBalls = {};
+    if (currentSc) {
+      for (const bw of currentSc.bowling) {
+        bowlerLegalBalls[Number(bw.playerId)] = Number(bw.legalBalls || 0);
+      }
+    }
+
+    const lastDelivery = recentDeliveries[0] || null;
+    const isFreeHit = !currentInnings.is_completed && computeFreeHitPending(recentDeliveries);
+    const lastOverBowlerId =
+      activeCrease?.overCompleted && lastDelivery ? Number(lastDelivery.bowler_id) : null;
+
+    inningsMeta = {
+      battingTeamSize,
+      maxWickets,
+      maxOversPerBowler: getMaxOversPerBowler(rawMatch.overs_limit),
+      dismissedPlayerIds,
+      retiredHurtPlayerIds,
+      bowlerLegalBalls,
+      lastOverBowlerId,
+      isCompleted: Boolean(currentInnings.is_completed),
+      needsNextBatter:
+        !currentInnings.is_completed &&
+        lastDelivery &&
+        (Boolean(lastDelivery.is_wicket) ||
+          lastDelivery.event_type === 'RETIRED_HURT' ||
+          lastDelivery.event_type === 'RETIRED_OUT') &&
+        currentInnings.wickets < maxWickets,
+      needsNextBowler: !currentInnings.is_completed && Boolean(activeCrease?.overCompleted),
+      isFreeHit
+    };
+  }
+
+  // Compute live/final result & PoM if completed
+  let resultText = match.result_text || null;
+  let pom = match.pom_player_id
+    ? {
+        playerId: match.pom_player_id,
+        points: match.pom_points,
+        summary: match.pom_summary
+      }
+    : null;
+
+  if (match.status === 'COMPLETED' && innings.length >= 2) {
+    const inn1 = innings[0];
+    const inn2 = innings[1];
+    const [[bat2Row]] = await pool.query(
+      'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
+      [inn2.batting_team_id]
+    );
+    const inn2MaxWkts = Math.max(1, Number(bat2Row?.cnt || 11) - 1);
+    if (!resultText) resultText = buildResultText(rawMatch, inn1, inn2, inn2MaxWkts);
+
+    const winnerTeamId =
+      Number(inn2.total_runs) > Number(inn1.total_runs)
+        ? inn2.batting_team_id
+        : Number(inn1.total_runs) > Number(inn2.total_runs)
+          ? inn1.batting_team_id
+          : null;
+    const computedPom = computePlayerOfTheMatch(scorecards, allDeliveriesByInnings, winnerTeamId);
+    if (computedPom) pom = computedPom;
+  }
+
   return {
-    match,
+    match: { ...match, result_text: resultText },
     innings: innings.map((inn) => ({ ...inn, overs: formatOvers(inn.legal_balls) })),
     currentInnings: currentInnings
       ? { ...currentInnings, overs: formatOvers(currentInnings.legal_balls) }
@@ -494,7 +805,8 @@ export async function getMatchState(matchId) {
     recentDeliveries,
     activeCrease,
     inningsMeta,
-    scorecards
+    scorecards,
+    playerOfTheMatch: pom
   };
 }
 
@@ -529,7 +841,11 @@ export async function recordBall({
   extraRuns = 0,
   isWicket = false,
   wicketType = null,
-  dismissedPlayerId = null
+  dismissedPlayerId = null,
+  fielderId = null,
+  secondaryFielderId = null,
+  fielderNameOverride = null,
+  isKeeperDismissal = false
 }) {
   const conn = await pool.getConnection();
   try {
@@ -540,9 +856,10 @@ export async function recordBall({
       throw Object.assign(new Error('This innings is already completed.'), { status: 400 });
     }
 
-    const [[matchRow]] = await conn.query('SELECT overs_limit FROM matches WHERE id = ?', [
-      inn.match_id
-    ]);
+    const [[matchRow]] = await conn.query(
+      'SELECT * FROM matches WHERE id = ?',
+      [inn.match_id]
+    );
     const [[batCountRow]] = await conn.query(
       'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
       [inn.batting_team_id]
@@ -550,10 +867,9 @@ export async function recordBall({
     const maxWickets = Math.max(1, Number(batCountRow?.cnt || 11) - 1);
     const maxOversPerBowler = getMaxOversPerBowler(matchRow?.overs_limit || 10);
 
-    // Block dismissed batters from batting again in the same innings
     const [dismissedCheck] = await conn.query(
       `SELECT dismissed_player_id FROM deliveries
-       WHERE innings_id = ? AND is_wicket = 1 AND dismissed_player_id IN (?, ?) LIMIT 1`,
+       WHERE innings_id = ? AND event_type = 'DELIVERY' AND is_wicket = 1 AND dismissed_player_id IN (?, ?) LIMIT 1`,
       [inningsId, Number(strikerId), Number(nonStrikerId)]
     );
     if (dismissedCheck.length > 0) {
@@ -562,9 +878,8 @@ export async function recordBall({
       });
     }
 
-    // Block bowler who has reached max over quota
     const [[bowlerBallsRow]] = await conn.query(
-      `SELECT SUM(CASE WHEN extra_type NOT IN ('WIDE', 'NO_BALL') THEN 1 ELSE 0 END) AS legal_balls
+      `SELECT SUM(CASE WHEN event_type = 'DELIVERY' AND extra_type NOT IN ('WIDE', 'NO_BALL') THEN 1 ELSE 0 END) AS legal_balls
        FROM deliveries WHERE innings_id = ? AND bowler_id = ?`,
       [inningsId, Number(bowlerId)]
     );
@@ -576,9 +891,10 @@ export async function recordBall({
       );
     }
 
-    // Block consecutive overs by the same bowler
     const [[lastDel]] = await conn.query(
-      'SELECT bowler_id, extra_type FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 1',
+      `SELECT bowler_id, extra_type FROM deliveries
+       WHERE innings_id = ? AND event_type = 'DELIVERY'
+       ORDER BY id DESC LIMIT 1`,
       [inningsId]
     );
     const lastWasLegal =
@@ -591,16 +907,15 @@ export async function recordBall({
       );
     }
 
-    // Enforce ICC Free Hit dismissal rules
     const [recentForFh] = await conn.query(
-      'SELECT extra_type FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 20',
+      'SELECT event_type, extra_type FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 20',
       [inningsId]
     );
     const isFreeHitBall = computeFreeHitPending(recentForFh);
-    const nonBowlerOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
+    const fhAllowedOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
     if (isFreeHitBall && isWicket) {
       const chosenType = wicketType || 'Caught';
-      if (!nonBowlerOuts.includes(chosenType)) {
+      if (!fhAllowedOuts.includes(chosenType)) {
         throw Object.assign(
           new Error(
             `Free Hit active! Cannot be out ${chosenType}. Only Run Out, Obstructing the Field, or Hit the Ball Twice are allowed.`
@@ -621,9 +936,10 @@ export async function recordBall({
 
     await conn.query(
       `INSERT INTO deliveries
-       (innings_id, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
-        runs_off_bat, extra_type, extra_runs, is_wicket, wicket_type, dismissed_player_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (innings_id, event_type, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
+        runs_off_bat, extra_type, extra_runs, is_wicket, wicket_type, dismissed_player_id,
+        fielder_id, secondary_fielder_id, fielder_name_override, is_keeper_dismissal, is_free_hit)
+       VALUES (?, 'DELIVERY', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         inningsId,
         overNumber,
@@ -636,7 +952,12 @@ export async function recordBall({
         extRuns,
         isWicket ? 1 : 0,
         isWicket ? wicketType || 'Caught' : null,
-        isWicket ? dismissedPlayerId || strikerId : null
+        isWicket ? dismissedPlayerId || strikerId : null,
+        isWicket && fielderId ? Number(fielderId) : null,
+        isWicket && secondaryFielderId ? Number(secondaryFielderId) : null,
+        isWicket && fielderNameOverride ? String(fielderNameOverride).trim() : null,
+        isWicket && isKeeperDismissal ? 1 : 0,
+        isFreeHitBall ? 1 : 0
       ]
     );
 
@@ -671,7 +992,7 @@ export async function recordBall({
     );
 
     const bowlerRuns = extraType === 'BYE' || extraType === 'LEG_BYE' ? 0 : totalAdded;
-    const bowlerWicket = isWicket && !nonBowlerOuts.includes(wicketType) ? 1 : 0;
+    const bowlerWicket = isWicket && isBowlerWicket(wicketType || 'Caught') ? 1 : 0;
     await conn.query(
       `UPDATE player_career_stats
        SET balls_bowled = balls_bowled + ?,
@@ -682,6 +1003,26 @@ export async function recordBall({
     );
 
     await conn.commit();
+
+    // Persist computed result_text and PoM on match completion
+    if ((isAllOut || isOversDone || isTargetChased) && inn.innings_number >= 2) {
+      const state = await getMatchState(inn.match_id);
+      if (state?.match?.result_text || state?.playerOfTheMatch) {
+        await pool.query(
+          `UPDATE matches
+           SET result_text = ?, pom_player_id = ?, pom_points = ?, pom_summary = ?
+           WHERE id = ?`,
+          [
+            state.match.result_text || null,
+            state.playerOfTheMatch?.playerId || null,
+            state.playerOfTheMatch?.points ?? null,
+            state.playerOfTheMatch?.summary || null,
+            inn.match_id
+          ]
+        );
+      }
+    }
+
     return inn.match_id;
   } catch (err) {
     await conn.rollback();
@@ -689,6 +1030,139 @@ export async function recordBall({
   } finally {
     conn.release();
   }
+}
+
+export async function recordPenaltyRuns({ inningsId, strikerId, nonStrikerId, bowlerId, runs = 5, awardedTo = 'BATTING' }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
+    if (!inn) throw new Error('Innings not found');
+    const penalty = Number(runs) || 5;
+    await conn.query(
+      `INSERT INTO deliveries
+       (innings_id, event_type, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
+        runs_off_bat, extra_type, extra_runs, penalty_awarded_to)
+       VALUES (?, 'PENALTY', ?, ?, ?, ?, ?, 0, 'NONE', ?, ?)`,
+      [inningsId, Math.floor(inn.legal_balls / 6), inn.legal_balls % 6, strikerId, nonStrikerId, bowlerId, penalty, awardedTo]
+    );
+    await conn.query('UPDATE innings SET total_runs = total_runs + ? WHERE id = ?', [penalty, inningsId]);
+    await conn.commit();
+    return inn.match_id;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export async function retireBatter({ inningsId, strikerId, nonStrikerId, bowlerId, batterId, type = 'RETIRED_HURT' }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
+    if (!inn) throw new Error('Innings not found');
+    const evType = type === 'RETIRED_OUT' ? 'RETIRED_OUT' : 'RETIRED_HURT';
+    await conn.query(
+      `INSERT INTO deliveries
+       (innings_id, event_type, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
+        runs_off_bat, extra_type, extra_runs, is_wicket, wicket_type, dismissed_player_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'NONE', 0, ?, ?, ?)`,
+      [
+        inningsId,
+        evType,
+        Math.floor(inn.legal_balls / 6),
+        inn.legal_balls % 6,
+        strikerId,
+        nonStrikerId,
+        bowlerId,
+        evType === 'RETIRED_OUT' ? 1 : 0,
+        evType === 'RETIRED_OUT' ? 'Retired Out' : 'Retired Hurt',
+        batterId
+      ]
+    );
+    if (evType === 'RETIRED_OUT') {
+      await conn.query('UPDATE innings SET wickets = wickets + 1 WHERE id = ?', [inningsId]);
+    }
+    await conn.commit();
+    return inn.match_id;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export async function returnBatter({ inningsId, strikerId, nonStrikerId, bowlerId, batterId }) {
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
+    if (!inn) throw new Error('Innings not found');
+    await conn.query(
+      `INSERT INTO deliveries
+       (innings_id, event_type, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
+        runs_off_bat, extra_type, extra_runs, dismissed_player_id)
+       VALUES (?, 'RETIRED_RETURN', ?, ?, ?, ?, ?, 0, 'NONE', 0, ?)`,
+      [inningsId, Math.floor(inn.legal_balls / 6), inn.legal_balls % 6, strikerId, nonStrikerId, bowlerId, batterId]
+    );
+    await conn.commit();
+    return inn.match_id;
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+export async function getUndoPreview(inningsId) {
+  const [[last]] = await pool.query(
+    `SELECT d.*, s.full_name AS striker_name, b.full_name AS bowler_name, pd.full_name AS dismissed_name
+     FROM deliveries d
+     JOIN players s ON s.id = d.striker_id
+     JOIN players b ON b.id = d.bowler_id
+     LEFT JOIN players pd ON pd.id = d.dismissed_player_id
+     WHERE d.innings_id = ?
+     ORDER BY d.id DESC LIMIT 1`,
+    [inningsId]
+  );
+  const [[inn]] = await pool.query('SELECT is_completed FROM innings WHERE id = ?', [inningsId]);
+  if (!last || !inn) return null;
+
+  const ev = last.event_type || 'DELIVERY';
+  const overLabel = `${last.over_number}.${last.ball_in_over}`;
+  let summary = '';
+  if (ev === 'PENALTY') {
+    summary = `Penalty +${last.extra_runs} runs (${last.penalty_awarded_to || 'BATTING'})`;
+  } else if (ev === 'RETIRED_HURT') {
+    summary = `Retired Hurt — ${last.dismissed_name || last.striker_name}`;
+  } else if (ev === 'RETIRED_OUT') {
+    summary = `Retired Out — ${last.dismissed_name || last.striker_name}`;
+  } else if (ev === 'RETIRED_RETURN') {
+    summary = `Return from injury — ${last.dismissed_name || last.striker_name}`;
+  } else if (last.is_wicket) {
+    summary = `Wicket (${last.wicket_type || 'Out'}) — ${last.dismissed_name || last.striker_name} off ${last.bowler_name}`;
+  } else if (last.extra_type && last.extra_type !== 'NONE') {
+    summary = `${last.extra_runs} ${last.extra_type.toLowerCase()} by ${last.bowler_name}`;
+  } else {
+    summary = `${last.runs_off_bat} run(s) by ${last.striker_name} off ${last.bowler_name}`;
+  }
+
+  return {
+    deliveryId: last.id,
+    eventType: ev,
+    overLabel,
+    summary,
+    strikerName: last.striker_name,
+    bowlerName: last.bowler_name,
+    runsDelta: Number(last.runs_off_bat || 0) + Number(last.extra_runs || 0),
+    wicketsDelta: last.is_wicket ? 1 : 0,
+    reopensInnings: Boolean(inn.is_completed),
+    restoresFreeHit: Boolean(last.is_free_hit)
+  };
 }
 
 export async function undoLastBall(inningsId) {
@@ -699,57 +1173,77 @@ export async function undoLastBall(inningsId) {
       'SELECT * FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE',
       [inningsId]
     );
-    const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
+    const [[inn]] = await pool.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
     if (!last || !inn) {
       await conn.rollback();
       return inn?.match_id ?? null;
     }
 
-    const isLegal = last.extra_type !== 'WIDE' && last.extra_type !== 'NO_BALL';
-    const totalAdded = last.runs_off_bat + last.extra_runs;
-    const ballFaced = last.extra_type === 'WIDE' ? 0 : 1;
-    const bowlerRuns = last.extra_type === 'BYE' || last.extra_type === 'LEG_BYE' ? 0 : totalAdded;
-    const nonBowlerOuts = ['Run Out', 'Obstructing the Field', 'Hit the Ball Twice'];
-    const bowlerWicket = last.is_wicket && !nonBowlerOuts.includes(last.wicket_type) ? 1 : 0;
-
+    const ev = last.event_type || 'DELIVERY';
     await conn.query('DELETE FROM deliveries WHERE id = ?', [last.id]);
-    await conn.query(
-      `UPDATE innings
-       SET total_runs = GREATEST(0, total_runs - ?),
-           wickets = GREATEST(0, wickets - ?),
-           legal_balls = GREATEST(0, legal_balls - ?),
-           is_completed = FALSE
-       WHERE id = ?`,
-      [totalAdded, last.is_wicket ? 1 : 0, isLegal ? 1 : 0, inningsId]
-    );
 
-    if (inn.innings_number >= 2) {
-      await conn.query("UPDATE matches SET status = 'LIVE' WHERE id = ?", [inn.match_id]);
+    if (ev === 'PENALTY') {
+      await conn.query(
+        'UPDATE innings SET total_runs = GREATEST(0, total_runs - ?), is_completed = FALSE WHERE id = ?',
+        [Number(last.extra_runs || 0), inningsId]
+      );
+    } else if (ev === 'RETIRED_HURT' || ev === 'RETIRED_RETURN') {
+      // No numeric stat changes
+    } else if (ev === 'RETIRED_OUT') {
+      await conn.query(
+        'UPDATE innings SET wickets = GREATEST(0, wickets - 1), is_completed = FALSE WHERE id = ?',
+        [inningsId]
+      );
+    } else {
+      const isLegal = last.extra_type !== 'WIDE' && last.extra_type !== 'NO_BALL';
+      const totalAdded = Number(last.runs_off_bat || 0) + Number(last.extra_runs || 0);
+      const ballFaced = last.extra_type === 'WIDE' ? 0 : 1;
+      const bowlerRuns = last.extra_type === 'BYE' || last.extra_type === 'LEG_BYE' ? 0 : totalAdded;
+      const bowlerWicket = last.is_wicket && isBowlerWicket(last.wicket_type || 'Caught') ? 1 : 0;
+
+      await conn.query(
+        `UPDATE innings
+         SET total_runs = GREATEST(0, total_runs - ?),
+             wickets = GREATEST(0, wickets - ?),
+             legal_balls = GREATEST(0, legal_balls - ?),
+             is_completed = FALSE
+         WHERE id = ?`,
+        [totalAdded, last.is_wicket ? 1 : 0, isLegal ? 1 : 0, inningsId]
+      );
+
+      await conn.query(
+        `UPDATE player_career_stats
+         SET runs_scored = GREATEST(0, runs_scored - ?),
+             balls_faced = GREATEST(0, balls_faced - ?),
+             fours = GREATEST(0, fours - ?),
+             sixes = GREATEST(0, sixes - ?)
+         WHERE player_id = ?`,
+        [
+          last.runs_off_bat,
+          ballFaced,
+          last.runs_off_bat === 4 ? 1 : 0,
+          last.runs_off_bat === 6 ? 1 : 0,
+          last.striker_id
+        ]
+      );
+      await conn.query(
+        `UPDATE player_career_stats
+         SET balls_bowled = GREATEST(0, balls_bowled - ?),
+             runs_conceded = GREATEST(0, runs_conceded - ?),
+             wickets_taken = GREATEST(0, wickets_taken - ?)
+         WHERE player_id = ?`,
+        [isLegal ? 1 : 0, bowlerRuns, bowlerWicket, last.bowler_id]
+      );
     }
 
-    await conn.query(
-      `UPDATE player_career_stats
-       SET runs_scored = GREATEST(0, runs_scored - ?),
-           balls_faced = GREATEST(0, balls_faced - ?),
-           fours = GREATEST(0, fours - ?),
-           sixes = GREATEST(0, sixes - ?)
-       WHERE player_id = ?`,
-      [
-        last.runs_off_bat,
-        ballFaced,
-        last.runs_off_bat === 4 ? 1 : 0,
-        last.runs_off_bat === 6 ? 1 : 0,
-        last.striker_id
-      ]
-    );
-    await conn.query(
-      `UPDATE player_career_stats
-       SET balls_bowled = GREATEST(0, balls_bowled - ?),
-           runs_conceded = GREATEST(0, runs_conceded - ?),
-           wickets_taken = GREATEST(0, wickets_taken - ?)
-       WHERE player_id = ?`,
-      [isLegal ? 1 : 0, bowlerRuns, bowlerWicket, last.bowler_id]
-    );
+    if (inn.innings_number >= 2) {
+      await conn.query(
+        `UPDATE matches
+         SET status = 'LIVE', result_text = NULL, pom_player_id = NULL, pom_points = NULL, pom_summary = NULL
+         WHERE id = ?`,
+        [inn.match_id]
+      );
+    }
 
     await conn.commit();
     return inn.match_id;

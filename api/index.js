@@ -12,6 +12,10 @@ import {
   stripSensitiveMatchFields,
   startInnings,
   recordBall,
+  recordPenaltyRuns,
+  retireBatter,
+  returnBatter,
+  getUndoPreview,
   undoLastBall,
   deleteMatch
 } from '../backend/src/scoringService.js';
@@ -27,9 +31,23 @@ function verifySecret(provided, configured) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// Gate every /api/* route except health and the site login check
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Gate every /api/* route except health, site login, and public WhatsApp OG share previews
 app.use('/api', (req, res, next) => {
-  if (req.path === '/auth/site-login' || req.path === '/health') return next();
+  if (
+    req.path === '/auth/site-login' ||
+    req.path === '/health' ||
+    req.path.startsWith('/share/')
+  ) {
+    return next();
+  }
   if (!process.env.SITE_PASSWORD) return next();
   if (verifySecret(req.headers['x-site-password'], process.env.SITE_PASSWORD)) return next();
   res.status(401).json({ error: 'Site password required.' });
@@ -60,6 +78,44 @@ app.get('/api/health', async (_req, res) => {
     res.json({ ok: true, status: 'Innings IQ API & DB Online (Vercel)' });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Public Open Graph HTML endpoint for rich WhatsApp link previews
+app.get('/api/share/:id', async (req, res) => {
+  try {
+    const matchId = Number(req.params.id);
+    const state = await getMatchState(matchId);
+    if (!state) return res.status(404).send('Match not found.');
+
+    const { match, innings } = state;
+    const title = `${match.team_a_name} vs ${match.team_b_name} — Innings IQ`;
+    const scoreLines = innings
+      .map((i) => `${i.batting_short}: ${i.total_runs}/${i.wickets} (${i.overs} ov)`)
+      .join(' | ');
+    const descParts = [scoreLines];
+    if (match.result_text) descParts.push(match.result_text);
+    else if (match.status === 'LIVE') descParts.push('LIVE Match');
+    const description = descParts.filter(Boolean).join(' • ') || 'Live cricket scoring & scorecard';
+    const targetUrl = `/?match=${matchId}`;
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(title)}</title>
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(description)}" />
+  <meta property="og:type" content="website" />
+  <meta http-equiv="refresh" content="0;url=${escapeHtml(targetUrl)}" />
+</head>
+<body>
+  <p>Opening match scorecard... <a href="${escapeHtml(targetUrl)}">Click here</a></p>
+</body>
+</html>`);
+  } catch (err) {
+    res.status(500).send('Unable to load match preview.');
   }
 });
 
@@ -167,6 +223,63 @@ app.post('/api/innings/:id/balls', async (req, res) => {
     if (!allowed) return;
     await recordBall({ inningsId, ...req.body });
     res.status(201).json(await getMatchState(matchId));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/innings/:id/penalty', async (req, res) => {
+  try {
+    const inningsId = Number(req.params.id);
+    const matchId = await getInningsMatchId(inningsId);
+    if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
+    const allowed = await requireMatchCreator(matchId, req, res);
+    if (!allowed) return;
+    await recordPenaltyRuns({ inningsId, ...req.body });
+    res.status(201).json(await getMatchState(matchId));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/innings/:id/retire', async (req, res) => {
+  try {
+    const inningsId = Number(req.params.id);
+    const matchId = await getInningsMatchId(inningsId);
+    if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
+    const allowed = await requireMatchCreator(matchId, req, res);
+    if (!allowed) return;
+    await retireBatter({ inningsId, ...req.body });
+    res.status(201).json(await getMatchState(matchId));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.post('/api/innings/:id/return-batter', async (req, res) => {
+  try {
+    const inningsId = Number(req.params.id);
+    const matchId = await getInningsMatchId(inningsId);
+    if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
+    const allowed = await requireMatchCreator(matchId, req, res);
+    if (!allowed) return;
+    await returnBatter({ inningsId, ...req.body });
+    res.status(201).json(await getMatchState(matchId));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/innings/:id/undo-preview', async (req, res) => {
+  try {
+    const inningsId = Number(req.params.id);
+    const matchId = await getInningsMatchId(inningsId);
+    if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
+    const allowed = await requireMatchCreator(matchId, req, res);
+    if (!allowed) return;
+    const preview = await getUndoPreview(inningsId);
+    if (!preview) return res.status(404).json({ error: 'No deliveries to undo.' });
+    res.json(preview);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
