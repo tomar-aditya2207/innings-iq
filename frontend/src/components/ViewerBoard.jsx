@@ -3,20 +3,27 @@ import { useEffect, useState } from 'react';
 export default function ViewerBoard({ matchState, players = [], initialView = 'live' }) {
   const [viewMode, setViewMode] = useState(initialView); // 'live' | 'scorecard'
   const [selectedInningsId, setSelectedInningsId] = useState(null);
+  const [shareToast, setShareToast] = useState('');
 
   useEffect(() => {
     setViewMode(initialView);
   }, [initialView]);
 
   const match = matchState?.match;
+  const innings = matchState?.innings || [];
   const currentInnings = matchState?.currentInnings;
   const recentDeliveries = matchState?.recentDeliveries || [];
   const activeCrease = matchState?.activeCrease;
   const meta = matchState?.inningsMeta;
   const scorecards = matchState?.scorecards || [];
+  const pom = matchState?.playerOfTheMatch;
 
   useEffect(() => {
-    if (scorecards.length > 0 && !scorecards.some((s) => s.inningsId === selectedInningsId)) {
+    if (scorecards.length === 0) {
+      setSelectedInningsId(null);
+      return;
+    }
+    if (!scorecards.some((s) => s.inningsId === selectedInningsId)) {
       setSelectedInningsId(scorecards[scorecards.length - 1].inningsId);
     }
   }, [scorecards, selectedInningsId]);
@@ -68,21 +75,18 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
     return '—';
   };
 
-  let partnershipRuns = 0;
-  let partnershipBalls = 0;
-  for (const d of recentDeliveries) {
-    if (d.is_wicket) break;
-    partnershipRuns += Number(d.runs_off_bat || 0) + Number(d.extra_runs || 0);
-    if (d.extra_type !== 'WIDE' && d.extra_type !== 'NO_BALL') {
-      partnershipBalls += 1;
-    }
-  }
+  const currentScorecard = scorecards[scorecards.length - 1];
+  const partnershipRuns = Number(currentScorecard?.currentPartnership?.runs || 0);
+  const partnershipBalls = Number(currentScorecard?.currentPartnership?.balls || 0);
 
   const bowlerId = activeCrease?.bowlerId;
   const bowlerBalls = bowlerId ? Number(meta?.bowlerLegalBalls?.[Number(bowlerId)] || 0) : 0;
   const bowlerOvers = `${Math.floor(bowlerBalls / 6)}.${bowlerBalls % 6}`;
 
-  const lastSix = [...recentDeliveries].slice(0, 6).reverse();
+  const lastSix = [...recentDeliveries]
+    .filter((d) => !d.event_type || d.event_type === 'DELIVERY')
+    .slice(0, 6)
+    .reverse();
 
   const formatBall = (d) => {
     if (d.is_wicket) return 'W';
@@ -103,28 +107,132 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
     return 'pill';
   };
 
+  async function handleShare() {
+    const scoreLines = innings
+      .map(
+        (i) =>
+          `${i.batting_team_name || i.batting_short}: ${i.total_runs}/${i.wickets} (${i.overs} ov)`
+      )
+      .join('\n');
+
+    let topBatter = null;
+    let bestBowler = null;
+    for (const sc of scorecards) {
+      for (const b of sc.batting) {
+        if (!topBatter || b.runs > topBatter.runs) topBatter = b;
+      }
+      for (const bw of sc.bowling) {
+        if (
+          !bestBowler ||
+          bw.wickets > bestBowler.wickets ||
+          (bw.wickets === bestBowler.wickets && bw.runs < bestBowler.runs)
+        ) {
+          bestBowler = bw;
+        }
+      }
+    }
+
+    const shareUrl = `${window.location.origin}/api/share/${match.id}`;
+    const lines = [
+      `*Innings IQ — Match Summary*`,
+      `${match.team_a_name} vs ${match.team_b_name} (${match.overs_limit} ov)`,
+      '',
+      scoreLines
+    ];
+
+    if (match.result_text) {
+      lines.push(`Result: ${match.result_text}`);
+    } else if (match.status === 'LIVE') {
+      lines.push(`Status: LIVE`);
+    }
+
+    if (topBatter && topBatter.runs > 0) {
+      lines.push('', `Top Batter: ${topBatter.name} - ${topBatter.runs} (${topBatter.balls})`);
+    }
+    if (bestBowler && bestBowler.wickets > 0) {
+      lines.push(
+        `Best Bowler: ${bestBowler.name} - ${bestBowler.wickets}/${bestBowler.runs} (${bestBowler.overs} ov)`
+      );
+    }
+    if (pom?.name) {
+      lines.push(`Player of the Match: ${pom.name}`);
+    }
+    lines.push('', `Live Scorecard: ${shareUrl}`);
+
+    const text = lines.join('\n');
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: match.title, text });
+        return;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setShareToast('Summary copied!');
+        setTimeout(() => setShareToast(''), 2500);
+        return;
+      }
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    } catch {
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    }
+  }
+
   const activeScorecard =
     scorecards.find((s) => s.inningsId === selectedInningsId) || scorecards[scorecards.length - 1];
 
   return (
     <div style={{ display: 'grid', gap: 14 }}>
-      {/* Cricbuzz-style Live / Scorecard Header Bar */}
-      <div className="subtabs">
-        <button
-          type="button"
-          className={viewMode === 'live' ? 'active' : ''}
-          onClick={() => setViewMode('live')}
-        >
-          Live
-        </button>
-        <button
-          type="button"
-          className={viewMode === 'scorecard' ? 'active' : ''}
-          onClick={() => setViewMode('scorecard')}
-        >
-          Scorecard
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <div className="subtabs" style={{ flex: 1 }}>
+          <button
+            type="button"
+            className={viewMode === 'live' ? 'active' : ''}
+            onClick={() => setViewMode('live')}
+          >
+            Live
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'scorecard' ? 'active' : ''}
+            onClick={() => setViewMode('scorecard')}
+          >
+            Scorecard
+          </button>
+        </div>
+
+        <button type="button" onClick={handleShare} style={{ height: 34, fontSize: '0.82rem' }}>
+          {shareToast || 'Share Summary'}
         </button>
       </div>
+
+      {(match.result_text || pom) && (
+        <div
+          className="card"
+          style={{
+            background: 'var(--primary-soft)',
+            borderColor: 'var(--primary-border)',
+            borderLeft: '4px solid var(--primary)',
+            padding: '12px 16px',
+            marginBottom: 0
+          }}
+        >
+          {match.result_text && (
+            <div style={{ fontWeight: 800, color: 'var(--primary)', fontSize: '0.95rem' }}>
+              {match.result_text}
+            </div>
+          )}
+          {pom && (
+            <div
+              className="muted"
+              style={{ marginTop: match.result_text ? 4 : 0, fontSize: '0.84rem' }}
+            >
+              <strong style={{ color: 'var(--text)' }}>Player of the Match:</strong>{' '}
+              {pom.name || findName(pom.playerId)}
+              {pom.summary ? ` (${pom.summary})` : ''}
+            </div>
+          )}
+        </div>
+      )}
 
       {viewMode === 'live' ? (
         <div className="scoreboard">
@@ -167,7 +275,7 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
           </div>
 
           <div className="scoreboard-body">
-            {target != null && runsNeeded != null && (
+            {target != null && runsNeeded != null && !match.result_text && (
               <div className="chase-banner">
                 {runsNeeded === 0
                   ? 'Target reached!'
@@ -284,7 +392,7 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
                       <tr key={b.playerId}>
                         <td style={{ fontWeight: 600, color: 'var(--primary)' }}>
                           {b.name}
-                          {!b.isOut ? ' *' : ''}
+                          {!b.isOut && !b.isRetiredHurt ? ' *' : ''}
                         </td>
                         <td className="muted">{b.status}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700 }}>{b.runs}</td>
@@ -302,7 +410,8 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
                         {activeScorecard.extras.total}{' '}
                         <span className="muted" style={{ fontWeight: 400 }}>
                           (b {activeScorecard.extras.b}, lb {activeScorecard.extras.lb}, w{' '}
-                          {activeScorecard.extras.w}, nb {activeScorecard.extras.nb})
+                          {activeScorecard.extras.w}, nb {activeScorecard.extras.nb}, p{' '}
+                          {activeScorecard.extras.p || 0})
                         </span>
                       </td>
                     </tr>
@@ -320,10 +429,25 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
                   </tbody>
                 </table>
 
-                {activeScorecard.yetToBat.length > 0 && (
+                {activeScorecard.yetToBat?.length > 0 && (
                   <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
                     <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>Yet to Bat: </span>
                     <span className="muted">{activeScorecard.yetToBat.join(', ')}</span>
+                  </div>
+                )}
+
+                {activeScorecard.fallOfWickets?.length > 0 && (
+                  <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.84rem', marginBottom: 4 }}>
+                      Fall of Wickets
+                    </div>
+                    <div className="muted" style={{ lineHeight: 1.6 }}>
+                      {activeScorecard.fallOfWickets
+                        .map(
+                          (f) => `${f.wicketNumber}-${f.score} (${f.batterName}, ${f.overs} ov)`
+                        )
+                        .join(', ')}
+                    </div>
                   </div>
                 )}
 
@@ -332,6 +456,7 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
                     <tr>
                       <th>Bowler</th>
                       <th style={{ textAlign: 'right' }}>O</th>
+                      <th style={{ textAlign: 'right' }}>M</th>
                       <th style={{ textAlign: 'right' }}>R</th>
                       <th style={{ textAlign: 'right' }}>W</th>
                       <th style={{ textAlign: 'right' }}>ECON</th>
@@ -342,6 +467,7 @@ export default function ViewerBoard({ matchState, players = [], initialView = 'l
                       <tr key={bw.playerId}>
                         <td style={{ fontWeight: 600, color: 'var(--primary)' }}>{bw.name}</td>
                         <td style={{ textAlign: 'right' }}>{bw.overs}</td>
+                        <td style={{ textAlign: 'right' }}>{bw.maidens ?? 0}</td>
                         <td style={{ textAlign: 'right' }}>{bw.runs}</td>
                         <td style={{ textAlign: 'right', fontWeight: 700 }}>{bw.wickets}</td>
                         <td style={{ textAlign: 'right' }}>{bw.economy}</td>

@@ -121,7 +121,8 @@ export function computeActiveCrease(last, totalLegalBalls) {
       strikerId: last.striker_id,
       nonStrikerId: last.non_striker_id,
       bowlerId: last.bowler_id,
-      overCompleted: false
+      overCompleted: false,
+      retiredSlot: null
     };
   }
 
@@ -134,13 +135,31 @@ export function computeActiveCrease(last, totalLegalBalls) {
 
   if (eventType === 'RETIRED_HURT' || eventType === 'RETIRED_OUT') {
     const outId = Number(last.dismissed_player_id || last.striker_id);
-    if (Number(striker) === outId) striker = null;
-    else if (Number(nonStriker) === outId) nonStriker = null;
-    return { strikerId: striker, nonStrikerId: nonStriker, bowlerId: last.bowler_id, overCompleted: false };
+    let retiredSlot = null;
+    if (Number(striker) === outId) {
+      striker = null;
+      retiredSlot = 'striker';
+    } else if (Number(nonStriker) === outId) {
+      nonStriker = null;
+      retiredSlot = 'nonStriker';
+    }
+    return {
+      strikerId: striker,
+      nonStrikerId: nonStriker,
+      bowlerId: last.bowler_id,
+      overCompleted: false,
+      retiredSlot
+    };
   }
 
   if (eventType === 'RETIRED_RETURN') {
-    return { strikerId: striker, nonStrikerId: nonStriker, bowlerId: last.bowler_id, overCompleted: false };
+    return {
+      strikerId: striker,
+      nonStrikerId: nonStriker,
+      bowlerId: last.bowler_id,
+      overCompleted: false,
+      retiredSlot: null
+    };
   }
 
   const extraType = last.extra_type || 'NONE';
@@ -162,7 +181,8 @@ export function computeActiveCrease(last, totalLegalBalls) {
   const dismissedId = Number(last.dismissed_player_id || last.striker_id);
 
   if (isWicket && wicketType !== 'Run Out') {
-    const surviving = Number(last.striker_id) === dismissedId ? last.non_striker_id : last.striker_id;
+    const surviving =
+      Number(last.striker_id) === dismissedId ? last.non_striker_id : last.striker_id;
     striker = null;
     nonStriker = surviving;
   } else {
@@ -180,7 +200,8 @@ export function computeActiveCrease(last, totalLegalBalls) {
     strikerId: striker,
     nonStrikerId: nonStriker,
     bowlerId: last.bowler_id,
-    overCompleted
+    overCompleted,
+    retiredSlot: null
   };
 }
 
@@ -315,7 +336,9 @@ export function computePlayerOfTheMatch(scorecards, allDeliveriesByInnings, winn
       !best ||
       candidate.points > best.points ||
       (candidate.points === best.points && candidate.runs > best.runs) ||
-      (candidate.points === best.points && candidate.runs === best.runs && candidate.wickets > best.wickets)
+      (candidate.points === best.points &&
+        candidate.runs === best.runs &&
+        candidate.wickets > best.wickets)
     ) {
       best = candidate;
     }
@@ -337,7 +360,14 @@ export async function getInningsMatchId(inningsId) {
   return row?.match_id ?? null;
 }
 
-export async function createCustomMatch({ title, groundId, oversLimit, teamA, teamB }) {
+export async function createCustomMatch({
+  title,
+  groundId,
+  customGround,
+  oversLimit,
+  teamA,
+  teamB
+}) {
   const teamAName = String(teamA?.name || '').trim();
   const teamBName = String(teamB?.name || '').trim();
   const teamACount = Number(teamA?.playerCount || 0);
@@ -386,6 +416,25 @@ export async function createCustomMatch({ title, groundId, oversLimit, teamA, te
   try {
     await conn.beginTransaction();
 
+    let resolvedGroundId = groundId ? Number(groundId) : null;
+    if (customGround?.name) {
+      const gName = String(customGround.name).trim();
+      const gCity = String(customGround.city || 'Bhopal').trim();
+      const [existingGround] = await conn.query(
+        'SELECT id FROM grounds WHERE LOWER(name) = LOWER(?) AND LOWER(city) = LOWER(?) LIMIT 1',
+        [gName, gCity]
+      );
+      if (existingGround.length > 0) {
+        resolvedGroundId = existingGround[0].id;
+      } else {
+        const [insGround] = await conn.query(
+          'INSERT INTO grounds (name, city) VALUES (?, ?)',
+          [gName, gCity]
+        );
+        resolvedGroundId = insGround.insertId;
+      }
+    }
+
     const [teamARes] = await conn.query(
       'INSERT INTO teams (name, short_name) VALUES (?, ?)',
       [teamAName, makeShortName(teamAName)]
@@ -417,7 +466,7 @@ export async function createCustomMatch({ title, groundId, oversLimit, teamA, te
     const [matchRes] = await conn.query(
       `INSERT INTO matches (title, ground_id, team_a_id, team_b_id, overs_limit, creator_token_hash)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [finalTitle, groundId ? Number(groundId) : null, teamAId, teamBId, overs, creatorTokenHash]
+      [finalTitle, resolvedGroundId, teamAId, teamBId, overs, creatorTokenHash]
     );
 
     await conn.commit();
@@ -733,6 +782,12 @@ export async function getMatchState(matchId) {
       }
     }
 
+    const availableBattersCount = battingRosterSafeCount(
+      battingTeamSize,
+      dismissedPlayerIds,
+      retiredHurtPlayerIds
+    );
+
     const bowlerLegalBalls = {};
     if (currentSc) {
       for (const bw of currentSc.bowling) {
@@ -751,6 +806,11 @@ export async function getMatchState(matchId) {
       maxOversPerBowler: getMaxOversPerBowler(rawMatch.overs_limit),
       dismissedPlayerIds,
       retiredHurtPlayerIds,
+      availableBattersCount,
+      canCompleteFromRetirements:
+        !currentInnings.is_completed &&
+        availableBattersCount === 0 &&
+        retiredHurtPlayerIds.length > 0,
       bowlerLegalBalls,
       lastOverBowlerId,
       isCompleted: Boolean(currentInnings.is_completed),
@@ -760,13 +820,13 @@ export async function getMatchState(matchId) {
         (Boolean(lastDelivery.is_wicket) ||
           lastDelivery.event_type === 'RETIRED_HURT' ||
           lastDelivery.event_type === 'RETIRED_OUT') &&
-        currentInnings.wickets < maxWickets,
+        currentInnings.wickets < maxWickets &&
+        availableBattersCount > 0,
       needsNextBowler: !currentInnings.is_completed && Boolean(activeCrease?.overCompleted),
       isFreeHit
     };
   }
 
-  // Compute live/final result & PoM if completed
   let resultText = match.result_text || null;
   let pom = match.pom_player_id
     ? {
@@ -809,6 +869,16 @@ export async function getMatchState(matchId) {
     playerOfTheMatch: pom
   };
 }
+
+function battingTeamSafeCount(teamSize, dismissedIds, retiredHurtIds) {
+  const unavailable = new Set([
+    ...dismissedIds.map(Number),
+    ...retiredHurtIds.map(Number)
+  ]);
+  return Math.max(0, Number(teamSize || 0) - unavailable.size);
+}
+
+const battingRosterSafeCount = battingTeamSafeCount;
 
 export async function startInnings({ matchId, battingTeamId, bowlingTeamId }) {
   const [existing] = await pool.query(
@@ -856,10 +926,7 @@ export async function recordBall({
       throw Object.assign(new Error('This innings is already completed.'), { status: 400 });
     }
 
-    const [[matchRow]] = await conn.query(
-      'SELECT * FROM matches WHERE id = ?',
-      [inn.match_id]
-    );
+    const [[matchRow]] = await conn.query('SELECT * FROM matches WHERE id = ?', [inn.match_id]);
     const [[batCountRow]] = await conn.query(
       'SELECT COUNT(*) AS cnt FROM players WHERE team_id = ?',
       [inn.batting_team_id]
@@ -869,7 +936,7 @@ export async function recordBall({
 
     const [dismissedCheck] = await conn.query(
       `SELECT dismissed_player_id FROM deliveries
-       WHERE innings_id = ? AND event_type = 'DELIVERY' AND is_wicket = 1 AND dismissed_player_id IN (?, ?) LIMIT 1`,
+       WHERE innings_id = ? AND is_wicket = 1 AND dismissed_player_id IN (?, ?) LIMIT 1`,
       [inningsId, Number(strikerId), Number(nonStrikerId)]
     );
     if (dismissedCheck.length > 0) {
@@ -1004,7 +1071,6 @@ export async function recordBall({
 
     await conn.commit();
 
-    // Persist computed result_text and PoM on match completion
     if ((isAllOut || isOversDone || isTargetChased) && inn.innings_number >= 2) {
       const state = await getMatchState(inn.match_id);
       if (state?.match?.result_text || state?.playerOfTheMatch) {
@@ -1032,21 +1098,43 @@ export async function recordBall({
   }
 }
 
-export async function recordPenaltyRuns({ inningsId, strikerId, nonStrikerId, bowlerId, runs = 5, awardedTo = 'BATTING' }) {
+export async function recordPenaltyRuns({
+  inningsId,
+  strikerId,
+  nonStrikerId,
+  bowlerId,
+  runs = 5,
+  awardedTo = 'BATTING'
+}) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
     if (!inn) throw new Error('Innings not found');
+    if (inn.is_completed) {
+      throw Object.assign(new Error('This innings is already completed.'), { status: 400 });
+    }
     const penalty = Number(runs) || 5;
     await conn.query(
       `INSERT INTO deliveries
        (innings_id, event_type, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
         runs_off_bat, extra_type, extra_runs, penalty_awarded_to)
        VALUES (?, 'PENALTY', ?, ?, ?, ?, ?, 0, 'NONE', ?, ?)`,
-      [inningsId, Math.floor(inn.legal_balls / 6), inn.legal_balls % 6, strikerId, nonStrikerId, bowlerId, penalty, awardedTo]
+      [
+        inningsId,
+        Math.floor(inn.legal_balls / 6),
+        inn.legal_balls % 6,
+        strikerId,
+        nonStrikerId,
+        bowlerId,
+        penalty,
+        awardedTo
+      ]
     );
-    await conn.query('UPDATE innings SET total_runs = total_runs + ? WHERE id = ?', [penalty, inningsId]);
+    await conn.query(
+      'UPDATE innings SET total_runs = total_runs + ? WHERE id = ?',
+      [penalty, inningsId]
+    );
     await conn.commit();
     return inn.match_id;
   } catch (err) {
@@ -1057,12 +1145,22 @@ export async function recordPenaltyRuns({ inningsId, strikerId, nonStrikerId, bo
   }
 }
 
-export async function retireBatter({ inningsId, strikerId, nonStrikerId, bowlerId, batterId, type = 'RETIRED_HURT' }) {
+export async function retireBatter({
+  inningsId,
+  strikerId,
+  nonStrikerId,
+  bowlerId,
+  batterId,
+  type = 'RETIRED_HURT'
+}) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
     if (!inn) throw new Error('Innings not found');
+    if (inn.is_completed) {
+      throw Object.assign(new Error('This innings is already completed.'), { status: 400 });
+    }
     const evType = type === 'RETIRED_OUT' ? 'RETIRED_OUT' : 'RETIRED_HURT';
     await conn.query(
       `INSERT INTO deliveries
@@ -1101,12 +1199,23 @@ export async function returnBatter({ inningsId, strikerId, nonStrikerId, bowlerI
     await conn.beginTransaction();
     const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
     if (!inn) throw new Error('Innings not found');
+    if (inn.is_completed) {
+      throw Object.assign(new Error('This innings is already completed.'), { status: 400 });
+    }
     await conn.query(
       `INSERT INTO deliveries
        (innings_id, event_type, over_number, ball_in_over, striker_id, non_striker_id, bowler_id,
         runs_off_bat, extra_type, extra_runs, dismissed_player_id)
        VALUES (?, 'RETIRED_RETURN', ?, ?, ?, ?, ?, 0, 'NONE', 0, ?)`,
-      [inningsId, Math.floor(inn.legal_balls / 6), inn.legal_balls % 6, strikerId, nonStrikerId, bowlerId, batterId]
+      [
+        inningsId,
+        Math.floor(inn.legal_balls / 6),
+        inn.legal_balls % 6,
+        strikerId,
+        nonStrikerId,
+        bowlerId,
+        batterId
+      ]
     );
     await conn.commit();
     return inn.match_id;
@@ -1169,11 +1278,11 @@ export async function undoLastBall(inningsId) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    const [[last]] = await pool.query(
+    const [[last]] = await conn.query(
       'SELECT * FROM deliveries WHERE innings_id = ? ORDER BY id DESC LIMIT 1 FOR UPDATE',
       [inningsId]
     );
-    const [[inn]] = await pool.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
+    const [[inn]] = await conn.query('SELECT * FROM innings WHERE id = ? FOR UPDATE', [inningsId]);
     if (!last || !inn) {
       await conn.rollback();
       return inn?.match_id ?? null;

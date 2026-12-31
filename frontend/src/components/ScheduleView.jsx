@@ -14,6 +14,22 @@ function resizeNames(prev, count) {
   return next;
 }
 
+async function copyTextSafe(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+}
+
 export default function ScheduleView({
   bootstrap,
   onRefresh,
@@ -34,12 +50,15 @@ export default function ScheduleView({
   const [oversLimit, setOversLimit] = useState(10);
   const [title, setTitle] = useState('');
   const [groundId, setGroundId] = useState('');
+  const [customGroundName, setCustomGroundName] = useState('');
+  const [customGroundCity, setCustomGroundCity] = useState('Bhopal');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const matches = bootstrap?.matches || [];
   const grounds = bootstrap?.grounds || [];
+  const isCustomGround = groundId === '__custom__';
 
   function handleTeamACountChange(val) {
     const n = Math.max(2, Math.min(15, Number(val) || 2));
@@ -70,6 +89,9 @@ export default function ScheduleView({
     const cleanB = teamBName.trim();
     const playersA = teamAPlayers.map((p) => p.trim());
     const playersB = teamBPlayers.map((p) => p.trim());
+    const cleanGroundName = customGroundName.trim();
+    const cleanGroundCity = customGroundCity.trim() || 'Bhopal';
+    const overs = Math.max(1, Math.min(50, Number(oversLimit) || 10));
 
     if (!cleanA || !cleanB) {
       setError('Please enter names for both teams.');
@@ -87,18 +109,27 @@ export default function ScheduleView({
       setError(`Please enter all ${teamBCount} player names for ${cleanB}.`);
       return;
     }
+    if (isCustomGround && !cleanGroundName) {
+      setError('Please enter a stadium / ground name.');
+      return;
+    }
 
     setSubmitting(true);
     try {
+      const payload = {
+        title: title.trim() || `${cleanA} vs ${cleanB}`,
+        groundId: isCustomGround ? null : Number(groundId) || grounds[0]?.id || null,
+        customGround: isCustomGround
+          ? { name: cleanGroundName, city: cleanGroundCity }
+          : null,
+        oversLimit: overs,
+        teamA: { name: cleanA, playerCount: teamACount, players: playersA },
+        teamB: { name: cleanB, playerCount: teamBCount, players: playersB }
+      };
+
       const created = await apiRequest('/api/matches', {
         method: 'POST',
-        body: JSON.stringify({
-          title: title.trim() || `${cleanA} vs ${cleanB}`,
-          groundId: Number(groundId) || grounds[0]?.id || null,
-          oversLimit: Number(oversLimit) || 10,
-          teamA: { name: cleanA, playerCount: teamACount, players: playersA },
-          teamB: { name: cleanB, playerCount: teamBCount, players: playersB }
-        })
+        body: JSON.stringify(payload)
       });
 
       saveCreatorToken(created.id, created.creatorToken);
@@ -108,8 +139,13 @@ export default function ScheduleView({
       setTeamBName('');
       setTeamBPlayers(Array(teamBCount).fill(''));
       setTitle('');
+      setGroundId('');
+      setCustomGroundName('');
+      setCustomGroundCity('Bhopal');
       setShowCreateForm(false);
-      setNotice('Match created! Only you (this browser or private scorer link) can score or terminate it.');
+      setNotice(
+        'Match created! Only you (this browser or private scorer link) can score or terminate it.'
+      );
 
       await onRefresh();
       onOpenScorer(created.id);
@@ -122,16 +158,24 @@ export default function ScheduleView({
 
   async function handleCopyViewerLink(matchId) {
     const url = `${window.location.origin}/?match=${matchId}`;
-    await navigator.clipboard.writeText(url);
-    setNotice('Viewer link copied — friends can watch live score (read-only).');
+    try {
+      await copyTextSafe(url);
+      setNotice('Viewer link copied — friends can watch live score (read-only).');
+    } catch {
+      setError('Could not copy link automatically.');
+    }
   }
 
   async function handleCopyScorerLink(matchId) {
     const token = getCreatorToken(matchId);
     if (!token) return;
     const url = `${window.location.origin}/?match=${matchId}&scorer=${token}`;
-    await navigator.clipboard.writeText(url);
-    setNotice('Private scorer link copied — only share this if handing off scoring.');
+    try {
+      await copyTextSafe(url);
+      setNotice('Private scorer link copied — only share this if handing off scoring.');
+    } catch {
+      setError('Could not copy link automatically.');
+    }
   }
 
   async function handleDeleteMatch(m) {
@@ -190,7 +234,7 @@ export default function ScheduleView({
                 style={{
                   justifyContent: 'space-between',
                   padding: 12,
-                  border: '1px solid rgba(148,163,184,0.2)',
+                  border: '1px solid var(--border)',
                   borderRadius: 10
                 }}
               >
@@ -203,7 +247,10 @@ export default function ScheduleView({
                   </div>
                   <div className="muted" style={{ fontSize: 13 }}>
                     {m.team_a_name} vs {m.team_b_name} • {m.overs_limit} overs
-                    {m.ground_name ? ` • ${m.ground_name}` : ''} ({m.status})
+                    {m.ground_name
+                      ? ` • ${m.ground_name}${m.ground_city ? ` (${m.ground_city})` : ''}`
+                      : ''}{' '}
+                    ({m.status})
                   </div>
                 </div>
                 <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -240,8 +287,16 @@ export default function ScheduleView({
           })}
         </div>
 
-        {notice && !showCreateForm && <p style={{ color: '#4ade80', margin: '12px 0 0' }}>{notice}</p>}
-        {error && !showCreateForm && <p style={{ color: '#f87171', margin: '12px 0 0' }}>{error}</p>}
+        {notice && !showCreateForm && (
+          <p style={{ color: 'var(--primary)', margin: '12px 0 0', fontWeight: 600 }}>
+            {notice}
+          </p>
+        )}
+        {error && !showCreateForm && (
+          <p style={{ color: 'var(--danger)', margin: '12px 0 0', fontWeight: 600 }}>
+            {error}
+          </p>
+        )}
       </div>
 
       {showCreateForm && (
@@ -253,11 +308,10 @@ export default function ScheduleView({
             </button>
           </div>
 
-          {/* Step 1: Team 1 Name, Player Count, and Synchronized Player Names */}
           <div
             style={{
               padding: 12,
-              border: '1px solid rgba(148,163,184,0.2)',
+              border: '1px solid var(--border)',
               borderRadius: 10,
               marginBottom: 14
             }}
@@ -298,11 +352,10 @@ export default function ScheduleView({
             </div>
           </div>
 
-          {/* Step 2: Team 2 Name, Player Count, and Synchronized Player Names */}
           <div
             style={{
               padding: 12,
-              border: '1px solid rgba(148,163,184,0.2)',
+              border: '1px solid var(--border)',
               borderRadius: 10,
               marginBottom: 14
             }}
@@ -343,7 +396,6 @@ export default function ScheduleView({
             </div>
           </div>
 
-          {/* Step 3: Number of Overs (chosen right after entering both teams), optional Title & Ground */}
           <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
             <label className="muted" style={{ fontSize: 13 }}>
               Overs to be played:
@@ -362,23 +414,42 @@ export default function ScheduleView({
               onChange={(e) => setTitle(e.target.value)}
               style={{ flex: 1, minWidth: 180 }}
             />
-            {grounds.length > 0 && (
-              <select value={groundId} onChange={(e) => setGroundId(e.target.value)}>
-                <option value="">Default ground</option>
-                {grounds.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name} ({g.city})
-                  </option>
-                ))}
-              </select>
-            )}
+            <select value={groundId} onChange={(e) => setGroundId(e.target.value)}>
+              <option value="">Default ground</option>
+              {grounds.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.city})
+                </option>
+              ))}
+              <option value="__custom__">+ Custom stadium...</option>
+            </select>
+          </div>
+
+          {isCustomGround && (
+            <div className="row" style={{ marginBottom: 12, flexWrap: 'wrap' }}>
+              <input
+                placeholder="Stadium / Ground name (e.g. LNCT Main Ground)"
+                value={customGroundName}
+                onChange={(e) => setCustomGroundName(e.target.value)}
+                style={{ flex: 2, minWidth: 220 }}
+              />
+              <input
+                placeholder="City (e.g. Bhopal)"
+                value={customGroundCity}
+                onChange={(e) => setCustomGroundCity(e.target.value)}
+                style={{ flex: 1, minWidth: 140 }}
+              />
+            </div>
+          )}
+
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
             <button type="submit" className="primary" disabled={submitting}>
               {submitting ? 'Creating...' : 'Create Match'}
             </button>
           </div>
 
-          {error && <p style={{ color: '#f87171', margin: 0 }}>{error}</p>}
-          {notice && <p style={{ color: '#4ade80', margin: 0 }}>{notice}</p>}
+          {error && <p style={{ color: 'var(--danger)', margin: '10px 0 0' }}>{error}</p>}
+          {notice && <p style={{ color: 'var(--primary)', margin: '10px 0 0' }}>{notice}</p>}
         </form>
       )}
     </div>

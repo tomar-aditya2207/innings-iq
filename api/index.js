@@ -39,6 +39,11 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function parsePositiveId(raw) {
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 // Gate every /api/* route except health, site login, and public WhatsApp OG share previews
 app.use('/api', (req, res, next) => {
   if (
@@ -84,11 +89,13 @@ app.get('/api/health', async (_req, res) => {
 // Public Open Graph HTML endpoint for rich WhatsApp link previews
 app.get('/api/share/:id', async (req, res) => {
   try {
-    const matchId = Number(req.params.id);
+    const matchId = parsePositiveId(req.params.id);
+    if (!matchId) return res.status(400).send('Invalid match ID.');
+
     const state = await getMatchState(matchId);
     if (!state) return res.status(404).send('Match not found.');
 
-    const { match, innings } = state;
+    const { match, innings, playerOfTheMatch } = state;
     const title = `${match.team_a_name} vs ${match.team_b_name} — Innings IQ`;
     const scoreLines = innings
       .map((i) => `${i.batting_short}: ${i.total_runs}/${i.wickets} (${i.overs} ov)`)
@@ -96,10 +103,20 @@ app.get('/api/share/:id', async (req, res) => {
     const descParts = [scoreLines];
     if (match.result_text) descParts.push(match.result_text);
     else if (match.status === 'LIVE') descParts.push('LIVE Match');
-    const description = descParts.filter(Boolean).join(' • ') || 'Live cricket scoring & scorecard';
+    if (playerOfTheMatch?.name) descParts.push(`PoM: ${playerOfTheMatch.name}`);
+
+    const description =
+      descParts.filter(Boolean).join(' • ') || 'Live cricket scoring & scorecard';
     const targetUrl = `/?match=${matchId}`;
+    const host = req.headers['x-forwarded-host'] || req.headers.host || '';
+    const proto = req.headers['x-forwarded-proto'] || 'https';
+    const shareUrl = host ? `${proto}://${host}/api/share/${matchId}` : targetUrl;
+    const imageUrl = host
+      ? `${proto}://${host}/logo-inningsiq-sm.png`
+      : '/logo-inningsiq-sm.png';
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=120');
     res.send(`<!doctype html>
 <html lang="en">
 <head>
@@ -108,13 +125,15 @@ app.get('/api/share/:id', async (req, res) => {
   <meta property="og:title" content="${escapeHtml(title)}" />
   <meta property="og:description" content="${escapeHtml(description)}" />
   <meta property="og:type" content="website" />
+  <meta property="og:url" content="${escapeHtml(shareUrl)}" />
+  <meta property="og:image" content="${escapeHtml(imageUrl)}" />
   <meta http-equiv="refresh" content="0;url=${escapeHtml(targetUrl)}" />
 </head>
 <body>
   <p>Opening match scorecard... <a href="${escapeHtml(targetUrl)}">Click here</a></p>
 </body>
 </html>`);
-  } catch (err) {
+  } catch (_err) {
     res.status(500).send('Unable to load match preview.');
   }
 });
@@ -178,7 +197,9 @@ app.post('/api/matches', async (req, res) => {
 
 app.get('/api/matches/:id', async (req, res) => {
   try {
-    const state = await getMatchState(req.params.id);
+    const matchId = parsePositiveId(req.params.id);
+    if (!matchId) return res.status(400).json({ error: 'Invalid match ID.' });
+    const state = await getMatchState(matchId);
     if (!state) return res.status(404).json({ error: 'Match not found.' });
     res.json(state);
   } catch (err) {
@@ -186,9 +207,29 @@ app.get('/api/matches/:id', async (req, res) => {
   }
 });
 
+app.post('/api/matches/:id/complete', async (req, res) => {
+  try {
+    const matchId = parsePositiveId(req.params.id);
+    if (!matchId) return res.status(400).json({ error: 'Invalid match ID.' });
+    const allowed = await requireMatchCreator(matchId, req, res);
+    if (!allowed) return;
+
+    const resultText = String(req.body?.resultText || 'Match completed').trim();
+    await pool.query('UPDATE innings SET is_completed = TRUE WHERE match_id = ?', [matchId]);
+    await pool.query("UPDATE matches SET status = 'COMPLETED', result_text = ? WHERE id = ?", [
+      resultText,
+      matchId
+    ]);
+    res.json(await getMatchState(matchId));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.delete('/api/matches/:id', async (req, res) => {
   try {
-    const matchId = Number(req.params.id);
+    const matchId = parsePositiveId(req.params.id);
+    if (!matchId) return res.status(400).json({ error: 'Invalid match ID.' });
     const allowed = await requireMatchCreator(matchId, req, res);
     if (!allowed) return;
     await deleteMatch(matchId);
@@ -200,7 +241,8 @@ app.delete('/api/matches/:id', async (req, res) => {
 
 app.post('/api/matches/:id/innings', async (req, res) => {
   try {
-    const matchId = Number(req.params.id);
+    const matchId = parsePositiveId(req.params.id);
+    if (!matchId) return res.status(400).json({ error: 'Invalid match ID.' });
     const allowed = await requireMatchCreator(matchId, req, res);
     if (!allowed) return;
     const inningsId = await startInnings({
@@ -210,13 +252,14 @@ app.post('/api/matches/:id/innings', async (req, res) => {
     });
     res.status(201).json({ inningsId });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
 
 app.post('/api/innings/:id/balls', async (req, res) => {
   try {
-    const inningsId = Number(req.params.id);
+    const inningsId = parsePositiveId(req.params.id);
+    if (!inningsId) return res.status(400).json({ error: 'Invalid innings ID.' });
     const matchId = await getInningsMatchId(inningsId);
     if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
     const allowed = await requireMatchCreator(matchId, req, res);
@@ -230,7 +273,8 @@ app.post('/api/innings/:id/balls', async (req, res) => {
 
 app.post('/api/innings/:id/penalty', async (req, res) => {
   try {
-    const inningsId = Number(req.params.id);
+    const inningsId = parsePositiveId(req.params.id);
+    if (!inningsId) return res.status(400).json({ error: 'Invalid innings ID.' });
     const matchId = await getInningsMatchId(inningsId);
     if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
     const allowed = await requireMatchCreator(matchId, req, res);
@@ -244,7 +288,8 @@ app.post('/api/innings/:id/penalty', async (req, res) => {
 
 app.post('/api/innings/:id/retire', async (req, res) => {
   try {
-    const inningsId = Number(req.params.id);
+    const inningsId = parsePositiveId(req.params.id);
+    if (!inningsId) return res.status(400).json({ error: 'Invalid innings ID.' });
     const matchId = await getInningsMatchId(inningsId);
     if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
     const allowed = await requireMatchCreator(matchId, req, res);
@@ -258,7 +303,8 @@ app.post('/api/innings/:id/retire', async (req, res) => {
 
 app.post('/api/innings/:id/return-batter', async (req, res) => {
   try {
-    const inningsId = Number(req.params.id);
+    const inningsId = parsePositiveId(req.params.id);
+    if (!inningsId) return res.status(400).json({ error: 'Invalid innings ID.' });
     const matchId = await getInningsMatchId(inningsId);
     if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
     const allowed = await requireMatchCreator(matchId, req, res);
@@ -272,7 +318,8 @@ app.post('/api/innings/:id/return-batter', async (req, res) => {
 
 app.get('/api/innings/:id/undo-preview', async (req, res) => {
   try {
-    const inningsId = Number(req.params.id);
+    const inningsId = parsePositiveId(req.params.id);
+    if (!inningsId) return res.status(400).json({ error: 'Invalid innings ID.' });
     const matchId = await getInningsMatchId(inningsId);
     if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
     const allowed = await requireMatchCreator(matchId, req, res);
@@ -287,7 +334,8 @@ app.get('/api/innings/:id/undo-preview', async (req, res) => {
 
 app.post('/api/innings/:id/undo', async (req, res) => {
   try {
-    const inningsId = Number(req.params.id);
+    const inningsId = parsePositiveId(req.params.id);
+    if (!inningsId) return res.status(400).json({ error: 'Invalid innings ID.' });
     const matchId = await getInningsMatchId(inningsId);
     if (!matchId) return res.status(404).json({ error: 'Innings not found.' });
     const allowed = await requireMatchCreator(matchId, req, res);

@@ -90,7 +90,7 @@ h4 { font-size: 0.88rem; font-weight: 700; margin-bottom: 8px; }
 .app-shell {
   max-width: 1140px;
   margin: 0 auto;
-  padding: 18px 16px 64px;
+  padding: 18px 16px calc(64px + env(safe-area-inset-bottom, 0px));
 }
 
 .topbar {
@@ -427,6 +427,32 @@ button:disabled {
 .muted {
   color: var(--text-muted);
   font-size: 0.85rem;
+}
+
+/* =========================================================
+   SCORER KEYPAD DOCK (DESKTOP + MOBILE STICKY)
+   ========================================================= */
+.scorer-keypad-dock {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.scorer-keypad {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.scorer-keypad button {
+  height: 52px;
+  padding: 0 8px;
+  font-family: 'Manrope', 'Inter', sans-serif;
+  font-size: 1rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 
 /* =========================================================
@@ -838,13 +864,36 @@ tbody tr:last-child td {
 /* Responsive Polish */
 @media (max-width: 720px) {
   .app-shell {
-    padding: 12px 10px 48px;
+    padding: 12px 10px calc(156px + env(safe-area-inset-bottom, 0px));
   }
   .topbar {
     padding: 14px 16px;
   }
   .brand p {
     padding-left: 0;
+  }
+  .scorer-keypad-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-bottom: none;
+    padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -6px 20px rgba(32, 41, 35, 0.14);
+  }
+  .scorer-keypad {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .scorer-keypad button {
+    height: 48px;
+    font-size: 0.95rem;
+  }
+  /* Override inline gridColumn: 'span 6' on the wicket button on narrow screens */
+  .scorer-keypad button.danger {
+    grid-column: 1 / -1 !important;
   }
   .scoreboard-header {
     padding: 18px 16px;

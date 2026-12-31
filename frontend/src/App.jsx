@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   apiRequest,
   hasCreatorToken,
@@ -30,18 +30,19 @@ export default function App() {
 
   const [isAdmin, setIsAdmin] = useState(isAdminLoggedIn());
 
-  async function loadBootstrap() {
+  const loadBootstrap = useCallback(async () => {
     try {
       const data = await apiRequest('/api/bootstrap');
       setBootstrap(data);
       setApiOnline(true);
-      if (!selectedMatchId && data.matches.length > 0) {
-        setSelectedMatchId(data.matches[0].id);
+      setSelectedMatchId((prev) => prev ?? (data.matches?.[0]?.id ?? null));
+    } catch (err) {
+      if (err?.status === 401) {
+        setSiteUnlocked(false);
       }
-    } catch {
       setApiOnline(false);
     }
-  }
+  }, []);
 
   // Handle shareable viewer links (?match=<id>) and creator handoff links (?match=<id>&scorer=<token>)
   useEffect(() => {
@@ -49,7 +50,7 @@ export default function App() {
     const matchParam = Number(params.get('match') || 0);
     const scorerParam = params.get('scorer');
 
-    if (matchParam) {
+    if (matchParam > 0) {
       setSelectedMatchId(matchParam);
       if (scorerParam) {
         saveCreatorToken(matchParam, scorerParam);
@@ -63,9 +64,9 @@ export default function App() {
     if (isSiteUnlocked()) {
       loadBootstrap();
     }
-  }, []);
+  }, [loadBootstrap]);
 
-  // Poll live match state every 2 seconds (only when unlocked)
+  // Poll live match state every 2 seconds (only when unlocked and tab is visible)
   useEffect(() => {
     if (!siteUnlocked || !selectedMatchId) {
       setMatchState(null);
@@ -74,6 +75,7 @@ export default function App() {
 
     let active = true;
     async function poll() {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const data = await apiRequest(`/api/matches/${selectedMatchId}`);
         if (active) {
@@ -82,7 +84,12 @@ export default function App() {
         }
       } catch (err) {
         if (!active) return;
-        if (String(err.message).toLowerCase().includes('not found')) {
+        if (err?.status === 401) {
+          setSiteUnlocked(false);
+          return;
+        }
+        const msg = String(err.message || '').toLowerCase();
+        if (err?.status === 404 || msg.includes('not found')) {
           setSelectedMatchId(null);
           setMatchState(null);
           setTab('schedule');
@@ -95,11 +102,17 @@ export default function App() {
 
     poll();
     const timer = setInterval(poll, 2000);
+    const onVisibility = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       active = false;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [siteUnlocked, selectedMatchId]);
+  }, [siteUnlocked, selectedMatchId, loadBootstrap]);
 
   async function handleSiteLogin(e) {
     e.preventDefault();
@@ -113,7 +126,7 @@ export default function App() {
       saveSitePassword(sitePwInput);
       setSiteUnlocked(true);
       setSitePwInput('');
-      loadBootstrap();
+      await loadBootstrap();
     } catch (err) {
       setSitePwError(err.message || 'Incorrect site password.');
     } finally {
@@ -196,7 +209,7 @@ export default function App() {
     );
   }
 
-  const canScoreSelected = selectedMatchId ? (hasCreatorToken(selectedMatchId) || isAdmin) : false;
+  const canScoreSelected = selectedMatchId ? hasCreatorToken(selectedMatchId) || isAdmin : false;
 
   return (
     <div className="app-shell">
@@ -216,16 +229,32 @@ export default function App() {
       </div>
 
       <div className="tabs">
-        <button className={tab === 'schedule' ? 'active' : ''} onClick={() => setTab('schedule')}>
+        <button
+          type="button"
+          className={tab === 'schedule' ? 'active' : ''}
+          onClick={() => setTab('schedule')}
+        >
           Schedule &amp; Teams
         </button>
-        <button className={tab === 'viewer' ? 'active' : ''} onClick={() => setTab('viewer')}>
+        <button
+          type="button"
+          className={tab === 'viewer' ? 'active' : ''}
+          onClick={() => setTab('viewer')}
+        >
           Live Scoreboard
         </button>
-        <button className={tab === 'scorer' ? 'active' : ''} onClick={() => setTab('scorer')}>
+        <button
+          type="button"
+          className={tab === 'scorer' ? 'active' : ''}
+          onClick={() => setTab('scorer')}
+        >
           {canScoreSelected ? 'Scorer Console' : 'Scorer Console 🔒'}
         </button>
-        <button className={tab === 'stats' ? 'active' : ''} onClick={() => setTab('stats')}>
+        <button
+          type="button"
+          className={tab === 'stats' ? 'active' : ''}
+          onClick={() => setTab('stats')}
+        >
           Career Stats &amp; DLS
         </button>
       </div>
